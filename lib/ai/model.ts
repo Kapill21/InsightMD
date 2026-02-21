@@ -1,4 +1,8 @@
-import { google } from '@ai-sdk/google';
+import { createGroq } from '@ai-sdk/groq';
 
-// Using Gemini 2.0 Flash for fast, multimodal medical analysis (supports images and documents)
-export const diagnosticModel = google('gemini-2.0-flash');
+const groqProvider = createGroq({
+	apiKey: process.env.GROQ_API_KEY,
+});
+
+// Primary chat model (fast and strong for reasoning/tool use).
+export const diagnosticModel = groqProvider('llama-3.3-70b-versatile');

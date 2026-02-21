@@ -50,7 +50,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
     if (!newFiles || newFiles.length === 0) return;
     for (const file of Array.from(newFiles)) {
       if (file.size > 10 * 1024 * 1024) {
-        setError(`"${file.name}" exceeds the 10 MB limit for clinical images.`);
+        setError(`"${file.name}" exceeds the 10 MB limit per attachment.`);
         return;
       }
     }
@@ -99,7 +99,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Describe symptoms, ask about medications, or attach a clinical image…"
+            placeholder="Describe symptoms, ask about medications, or attach documents/images…"
             rows={2}
             disabled={isLoading}
             className={cn(
@@ -117,7 +117,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
         <input
           ref={fileRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif"
+          accept="image/*,application/pdf,text/plain,text/markdown,text/csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/rtf,application/vnd.oasis.opendocument.text,application/vnd.oasis.opendocument.spreadsheet,application/vnd.oasis.opendocument.presentation,application/json,text/xml,application/xml,text/html"
           className="hidden"
           onChange={handleFileChange}
           multiple
@@ -128,7 +128,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={isLoading}
-          title="Attach clinical image (JPG, PNG, GIF, WebP — max 10 MB)"
+          title="Attach image or document (max 10 MB each)"
           className="w-9 h-9 rounded-lg border border-border bg-card text-muted-foreground hover:border-primary hover:text-primary hover:bg-primary/5 flex items-center justify-center shrink-0 transition-all disabled:opacity-40"
         >
           <Paperclip size={15} />
