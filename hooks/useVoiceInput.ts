@@ -53,7 +53,6 @@ export function useVoiceInput({
   continuous = true,
 }: UseVoiceInputOptions) {
   const [isListening, setIsListening] = useState(false);
-  // false at SSR; set after mount to avoid hydration mismatch
   const [isSupported, setIsSupported] = useState(false);
   const recognitionRef = useRef<ISpeechRecognition | null>(null);
   const manualStopRef = useRef(false);
@@ -66,7 +65,7 @@ export function useVoiceInput({
     };
     setIsSupported(!!win.webkitSpeechRecognition || !!win.SpeechRecognition);
   }, []);
-
+  
   const startListening = useCallback(async () => {
     const win = window as Window & {
       webkitSpeechRecognition?: SpeechRecognitionCtor;
