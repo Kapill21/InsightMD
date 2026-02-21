@@ -1,1 +1,1 @@
-# Diagnostic-Assistant
+# InsightMD
