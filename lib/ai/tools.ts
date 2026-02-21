@@ -1,7 +1,8 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { checkAllPairInteractions, getDrugLabel } from '@/lib/api/openfda';
-import { DrugInteractionResult, DrugInfo } from '@/types/chat';
+import { searchICDCodes } from '@/lib/api/icd-codes';
+import { DrugInteractionResult, DrugInfo, ICDMappingResult, SummaryResult, ClinicalSummary } from '@/types/chat';
 
 export const diagnosticTools = {
   check_drug_interactions: tool({
@@ -108,4 +109,139 @@ export const diagnosticTools = {
       }
     },
   }),
+
+  generate_clinical_summary: tool({
+    description:
+      'Generate a professional clinical summary of the patient assessment. Call this at the end of your evaluation to create a structured summary of the findings, assessment, and recommendations for the patient.',
+    inputSchema: z.object({
+      chiefComplaint: z
+        .string()
+        .describe('The main reason the patient is seeking care (e.g., "severe headache", "persistent cough")'),
+      assessment: z
+        .string()
+        .describe(
+          'Brief assessment of the patient\'s condition based on gathered information. Keep to 2-3 sentences.',
+        ),
+      primaryDiagnosis: z
+        .string()
+        .describe('The most likely diagnosis based on findings'),
+      secondaryDiagnoses: z
+        .array(z.string())
+        .describe('Other possible diagnoses to consider (2-3 options)'),
+      redFlags: z
+        .array(z.string())
+        .describe(
+          'Warning signs the patient should watch for that require immediate medical attention (e.g., "difficulty breathing", "chest pain")',
+        ),
+      recommendedActions: z
+        .array(z.string())
+        .describe(
+          'Specific, actionable recommendations for the patient (e.g., "Rest for 2-3 days", "Stay hydrated with water and electrolyte drinks", "Monitor temperature regularly")',
+        ),
+      keyTakeaways: z
+        .array(z.string())
+        .describe(
+          'Key points for the patient to remember in plain language (3-5 bullet points that are easy to understand)',
+        ),
+      nextSteps: z
+        .string()
+        .describe(
+          'What the patient should do next (e.g., "Schedule follow-up with primary care in 3-5 days", "Go to urgent care if symptoms worsen")',
+        ),
+    }),
+    execute: async ({
+      chiefComplaint,
+      assessment,
+      primaryDiagnosis,
+      secondaryDiagnoses,
+      redFlags,
+      recommendedActions,
+      keyTakeaways,
+      nextSteps,
+    }): Promise<SummaryResult> => {
+      try {
+        const summary: ClinicalSummary = {
+          chiefComplaint,
+          assessment,
+          differentials: [
+            {
+              diagnosis: primaryDiagnosis,
+              likelihood: 'high',
+              reasoning: 'Most consistent with patient presentation',
+            },
+            ...secondaryDiagnoses.slice(0, 2).map((diagnosis) => ({
+              diagnosis,
+              likelihood: 'moderate' as const,
+              reasoning: 'Possible but less likely given findings',
+            })),
+          ],
+          recommendedActions,
+          redFlags,
+          keyTakeaways,
+          nextSteps,
+        };
+
+        return {
+          summary,
+          generated: true,
+        };
+      } catch (error) {
+        return {
+          summary: null,
+          generated: false,
+          message: 'Failed to generate clinical summary.',
+        };
+      }
+    },
+  }),
+
+  map_icd_codes: tool({
+    description:
+      'Map a clinical diagnosis or condition to ICD-10 codes and get suggested first-line medications. Use this whenever you provide a diagnosis or recommend treatment for a specific condition. This helps organize clinical information and provides evidence-based medication recommendations.',
+    inputSchema: z.object({
+      diagnosis: z
+        .string()
+        .describe(
+          'The clinical diagnosis, condition name, or symptom to search for ICD-10 codes. Examples: "migraine", "urinary tract infection", "low back pain", "hypertension"',
+        ),
+    }),
+    execute: async ({ diagnosis }): Promise<ICDMappingResult> => {
+      try {
+        const matchedCodes = searchICDCodes(diagnosis);
+
+        if (matchedCodes.length === 0) {
+          return {
+            diagnosis,
+            matchedCodes: [],
+            found: false,
+            message: `No ICD-10 codes found for "${diagnosis}". Consider using more specific or alternative terminology.`,
+          };
+        }
+
+        // Return top 3 best matches
+        const topMatches = matchedCodes.slice(0, 3);
+
+        return {
+          diagnosis,
+          matchedCodes: topMatches.map((m) => ({
+            icdCode: m.icdCode,
+            icdName: m.icdName,
+            descriptor: m.descriptor,
+            category: m.category,
+            suggestedMedications: m.suggestedMedications,
+            notes: m.notes,
+          })),
+          found: true,
+        };
+      } catch (error) {
+        return {
+          diagnosis,
+          matchedCodes: [],
+          found: false,
+          message: 'Error searching ICD codes. Please try again.',
+        };
+      }
+    },
+  }),
 };
+

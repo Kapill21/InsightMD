@@ -84,6 +84,10 @@ export function ChatInterface() {
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />
+                ICD code mapping
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 inline-block" />
                 Image analysis
               </span>
               <span className="flex items-center gap-1.5">

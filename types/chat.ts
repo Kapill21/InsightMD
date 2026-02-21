@@ -32,3 +32,47 @@ export interface DrugInfo {
   warnings?: string;
   message?: string;
 }
+
+export interface SuggestedMedicationInfo {
+  genericName: string;
+  brandNames: string[];
+  category: string;
+  typicalDose: string;
+  notes: string;
+}
+
+export interface ICDCodeMapping {
+  icdCode: string;
+  icdName: string;
+  descriptor: string;
+  category: string;
+  suggestedMedications: SuggestedMedicationInfo[];
+  notes: string;
+}
+
+export interface ICDMappingResult {
+  diagnosis: string;
+  matchedCodes: ICDCodeMapping[];
+  found: boolean;
+  message?: string;
+}
+
+export interface ClinicalSummary {
+  chiefComplaint: string;
+  assessment: string;
+  differentials: Array<{
+    diagnosis: string;
+    likelihood: 'high' | 'moderate' | 'low';
+    reasoning: string;
+  }>;
+  recommendedActions: string[];
+  redFlags: string[];
+  keyTakeaways: string[];
+  nextSteps: string;
+}
+
+export interface SummaryResult {
+  summary: ClinicalSummary | null;
+  generated: boolean;
+  message?: string;
+}

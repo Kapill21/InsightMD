@@ -7,7 +7,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { MessageBubble } from './MessageBubble';
 import { TriageBadge } from './TriageBadge';
 import { DrugInteractionCard } from './DrugInteractionCard';
-import { TriageAssessment, DrugInteractionResult, DrugInfo } from '@/types/chat';
+import { ICDCodeCard } from './ICDCodeCard';
+import { ClinicalSummaryCard } from './ClinicalSummaryCard';
+import { TriageAssessment, DrugInteractionResult, DrugInfo, ICDMappingResult, SummaryResult } from '@/types/chat';
 
 interface MessageListProps {
   messages: UIMessage[];
@@ -44,10 +46,23 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
             | DrugInteractionResult
             | undefined;
           const drugInfoOutput = findToolOutput(message, 'get_drug_info') as DrugInfo | undefined;
+          const icdOutput = findToolOutput(message, 'map_icd_codes') as
+            | ICDMappingResult
+            | undefined;
+          const summaryOutput = findToolOutput(message, 'generate_clinical_summary') as
+            | SummaryResult
+            | undefined;
 
           return (
             <div key={message.id} className="space-y-2">
               <MessageBubble message={message} />
+
+              {/* Clinical Summary Card (rendered first for prominence) */}
+              {summaryOutput?.generated && summaryOutput.summary && (
+                <div className="ml-11">
+                  <ClinicalSummaryCard summary={summaryOutput.summary} />
+                </div>
+              )}
 
               {/* Triage badge rendered below the assistant message */}
               {triageOutput && (
@@ -58,6 +73,13 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
                     timeframe={triageOutput.timeframe}
                     primaryConcern={triageOutput.primaryConcern}
                   />
+                </div>
+              )}
+
+              {/* ICD Code Card */}
+              {icdOutput && (
+                <div className="ml-11">
+                  <ICDCodeCard result={icdOutput} />
                 </div>
               )}
 
