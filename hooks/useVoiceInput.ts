@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 
 // Web Speech API types (not in standard TypeScript DOM lib)
 interface ISpeechRecognitionEvent extends Event {
@@ -37,11 +37,12 @@ export function useVoiceInput({
   language = 'en-US',
 }: UseVoiceInputOptions) {
   const [isListening, setIsListening] = useState(false);
-  const [isSupported] = useState(
-    typeof window !== 'undefined' &&
-      ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window),
-  );
+  const [isSupported, setIsSupported] = useState(false);
   const recognitionRef = useRef<ISpeechRecognition | null>(null);
+
+  useEffect(() => {
+    setIsSupported('webkitSpeechRecognition' in window || 'SpeechRecognition' in window);
+  }, []);
 
   const startListening = useCallback(() => {
     if (!isSupported) {
