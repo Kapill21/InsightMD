@@ -2,7 +2,7 @@
 
 import { UIMessage } from 'ai';
 import { cn } from '@/lib/utils';
-import { Stethoscope, User } from 'lucide-react';
+import { ExternalLink, FileText, Stethoscope, User } from 'lucide-react';
 
 interface MessageBubbleProps {
   message: UIMessage;
@@ -41,8 +41,40 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         {/* Image attachments */}
         {fileParts.map((part, i) => {
           if (part.type !== 'file') return null;
-          const filePart = part as { type: 'file'; mediaType: string; url: string };
-          if (!filePart.mediaType?.startsWith('image/')) return null;
+          const filePart = part as {
+            type: 'file';
+            mediaType: string;
+            url: string;
+            filename?: string;
+          };
+          const isImage = filePart.mediaType?.startsWith('image/');
+
+          if (!isImage) {
+            const fallbackName = filePart.url.split('/').pop() ?? 'Attachment';
+            return (
+              <a
+                key={i}
+                href={filePart.url}
+                target="_blank"
+                rel="noreferrer"
+                className={cn(
+                  'w-full max-w-xs rounded-xl border shadow-sm px-3 py-2.5 flex items-center justify-between gap-2',
+                  isUser
+                    ? 'bg-primary/15 border-primary/30 text-foreground'
+                    : 'bg-card border-border text-foreground',
+                )}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <FileText size={14} className="shrink-0" />
+                  <span className="text-xs font-medium truncate" title={filePart.filename ?? fallbackName}>
+                    {filePart.filename ?? fallbackName}
+                  </span>
+                </span>
+                <ExternalLink size={13} className="shrink-0 opacity-70" />
+              </a>
+            );
+          }
+
           return (
             <div key={i} className="rounded-xl overflow-hidden max-w-xs border border-border shadow-sm">
               <img src={filePart.url} alt="Clinical image" className="w-full h-auto object-cover max-h-64" />

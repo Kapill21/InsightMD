@@ -1,10 +1,14 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { useChat } from '@ai-sdk/react';
+import { UIMessage } from 'ai';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
-import { Activity, ChevronRight, FlaskConical, Pill, ShieldCheck, Stethoscope } from 'lucide-react';
+import { Activity, ChevronRight, FlaskConical, Home, Pill, ShieldCheck, Stethoscope } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+
+const CHAT_CACHE_KEY = 'insightmd.chat.v1';
 
 const SUGGESTIONS = [
   {
@@ -30,28 +34,102 @@ const SUGGESTIONS = [
 ];
 
 export function ChatInterface() {
-  const { messages, sendMessage, status } = useChat();
+  const { messages, sendMessage, status, error, setMessages } = useChat();
+  const hasLoadedCacheRef = useRef(false);
+  const lastHandledErrorRef = useRef<string>('');
   const isLoading = status === 'streaming' || status === 'submitted';
+
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem(CHAT_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as UIMessage[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+        }
+      }
+    } catch {
+      // Ignore malformed cache and continue with empty chat.
+    } finally {
+      hasLoadedCacheRef.current = true;
+    }
+  }, [setMessages]);
+
+  useEffect(() => {
+    if (!hasLoadedCacheRef.current) return;
+    try {
+      localStorage.setItem(CHAT_CACHE_KEY, JSON.stringify(messages));
+    } catch {
+      // Ignore storage errors (private mode, quota exceeded, etc.)
+    }
+  }, [messages]);
 
   const handleSend = (text: string, files?: FileList) => {
     if (!text && !files) return;
     sendMessage({ text, files });
   };
 
+  const handleGoHome = () => {
+    setMessages([]);
+    try {
+      localStorage.removeItem(CHAT_CACHE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
+  useEffect(() => {
+    if (!error?.message) return;
+    if (lastHandledErrorRef.current === error.message) return;
+
+    const isQuotaError = /quota exceeded|exceeded your current quota|429|resource_exhausted/i.test(
+      error.message,
+    );
+
+    if (!isQuotaError) {
+      lastHandledErrorRef.current = error.message;
+      return;
+    }
+
+    const fallback: UIMessage = {
+      id: `fallback-${Date.now()}`,
+      role: 'assistant',
+      parts: [
+        {
+          type: 'text',
+          text:
+            'Google Gemini quota is currently exhausted, so live AI generation is temporarily unavailable. I can still help with a safe fallback: share age, key symptoms, duration, severity (1–10), medications, allergies, and red flags (chest pain, shortness of breath, confusion, severe bleeding). I will provide structured triage guidance while quota is restored.',
+        },
+      ],
+    };
+
+    setMessages((prev) => {
+      const alreadyAdded = prev.some((message) => message.id === fallback.id);
+      return alreadyAdded ? prev : [...prev, fallback];
+    });
+
+    lastHandledErrorRef.current = error.message;
+  }, [error, setMessages]);
+
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       {/* ── Left Sidebar ─────────────────────────────────────────── */}
       <aside className="hidden lg:flex flex-col w-60 shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
         {/* Brand */}
-        <div className="flex items-center gap-2.5 px-5 py-4 border-b border-sidebar-border">
+        <button
+          type="button"
+          onClick={handleGoHome}
+          className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-sidebar-border hover:bg-sidebar-accent/40 transition-colors text-left"
+          title="Home"
+        >
           <div className="w-8 h-8 rounded-md bg-sidebar-primary/20 flex items-center justify-center">
-            <Stethoscope size={16} className="text-sidebar-primary" />
+            <Home size={16} className="text-sidebar-primary" />
           </div>
           <div>
             <p className="text-sm font-semibold tracking-tight text-sidebar-foreground">InsightMD</p>
             <p className="text-[10px] text-sidebar-foreground/50 leading-none mt-0.5">Clinical Assistant</p>
           </div>
-        </div>
+        </button>
 
         {/* Nav items */}
         <nav className="flex-1 px-3 py-4 space-y-1">
@@ -85,15 +163,20 @@ export function ChatInterface() {
       {/* ── Main Panel ───────────────────────────────────────────── */}
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         {/* Header */}
-        <header className="flex items-center justify-between px-5 py-3 bg-card border-b border-border shrink-0 shadow-sm">
+        <header className="sticky top-0 z-20 flex items-center justify-between px-5 py-3 bg-card border-b border-border shrink-0 shadow-sm">
           <div className="flex items-center gap-3">
             {/* Mobile brand */}
-            <div className="flex lg:hidden items-center gap-2">
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="flex lg:hidden items-center gap-2"
+              title="Home"
+            >
               <div className="w-7 h-7 rounded-md bg-primary/10 flex items-center justify-center">
-                <Stethoscope size={14} className="text-primary" />
+                <Home size={14} className="text-primary" />
               </div>
               <span className="text-sm font-semibold">InsightMD</span>
-            </div>
+            </button>
 
             {/* Breadcrumb on desktop */}
             <div className="hidden lg:flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -106,7 +189,7 @@ export function ChatInterface() {
           <div className="flex items-center gap-2">
             <Badge variant="outline" className="text-[10px] border-green-300 text-green-700 bg-green-50 gap-1 px-2 py-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
-              Gemini 2.0 Flash
+              Groq Llama 3.3 70B
             </Badge>
             <Badge variant="outline" className="text-[10px] border-blue-300 text-blue-700 bg-blue-50 gap-1 px-2 py-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />
@@ -116,8 +199,14 @@ export function ChatInterface() {
         </header>
 
         {/* Body: empty state OR message list */}
+        {error && (
+          <div className="mx-4 mt-4 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            Response failed: {error.message}
+          </div>
+        )}
+
         {messages.length === 0 ? (
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto">
             <div className="max-w-2xl mx-auto px-6 py-10 space-y-8">
               {/* Hero */}
               <div className="text-center space-y-3">
@@ -128,7 +217,7 @@ export function ChatInterface() {
                 <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
                   Describe your patient&apos;s presentation, attach clinical images, or ask about
                   medications. Receive differential diagnoses, triage guidance, and drug interaction
-                  checks powered by Google Gemini.
+                  checks powered by Groq.
                 </p>
               </div>
 
