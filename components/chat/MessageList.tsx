@@ -28,6 +28,8 @@ function findToolOutput(message: UIMessage, toolName: string): unknown | undefin
 
 export function MessageList({ messages, isLoading }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const shouldShowTypingIndicator =
+    isLoading && (messages.length === 0 || messages[messages.length - 1]?.role === 'user');
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -93,7 +95,7 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
         })}
 
         {/* Loading indicator */}
-        {isLoading && (
+        {shouldShowTypingIndicator && (
           <div className="flex gap-3 items-start">
             <div className="w-8 h-8 rounded-lg bg-card border border-border flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
               <span className="text-primary text-[10px] font-bold tracking-tight">MD</span>

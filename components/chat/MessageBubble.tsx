@@ -3,9 +3,20 @@
 import { UIMessage } from 'ai';
 import { cn } from '@/lib/utils';
 import { ExternalLink, FileText, Stethoscope, User } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 interface MessageBubbleProps {
   message: UIMessage;
+}
+
+function sanitizeAssistantText(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/\b(check_drug_interactions|get_drug_info|set_triage_level)\s*\([^\n)]*\)/gi, '')
+    .replace(/\s*\[R\d+\]/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 export function MessageBubble({ message }: MessageBubbleProps) {
@@ -85,6 +96,8 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         {/* Text content */}
         {textParts.map((part, i) => {
           if (part.type !== 'text') return null;
+          const text = isUser ? part.text : sanitizeAssistantText(part.text);
+          if (!text) return null;
           return (
             <div
               key={i}
@@ -95,7 +108,32 @@ export function MessageBubble({ message }: MessageBubbleProps) {
                   : 'bg-card border border-border text-foreground rounded-tl-sm',
               )}
             >
-              {part.text}
+              {isUser ? (
+                text
+              ) : (
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
+                    ul: ({ children }) => <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>,
+                    ol: ({ children }) => <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>,
+                    li: ({ children }) => <li>{children}</li>,
+                    strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+                    a: ({ href, children }) => (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline underline-offset-2"
+                      >
+                        {children}
+                      </a>
+                    ),
+                  }}
+                >
+                  {text}
+                </ReactMarkdown>
+              )}
             </div>
           );
         })}
