@@ -1,7 +1,6 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { DrugInteractionResult } from '@/types/chat';
-import { AlertCircle, CheckCircle, Pill } from 'lucide-react';
+import { AlertCircle, CheckCircle2, FlaskConical } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface DrugInteractionCardProps {
@@ -10,65 +9,79 @@ interface DrugInteractionCardProps {
 }
 
 export function DrugInteractionCard({ result, className }: DrugInteractionCardProps) {
+  const safe = result.noInteractionsFound;
   return (
-    <Card
+    <div
       className={cn(
-        'border-l-4 mt-3',
-        result.noInteractionsFound ? 'border-l-green-500' : 'border-l-orange-500',
+        'rounded-xl border bg-card shadow-sm overflow-hidden mt-3',
+        safe ? 'border-emerald-200' : 'border-amber-300',
         className,
       )}
     >
-      <CardHeader className="pb-2 pt-3 px-4">
-        <CardTitle className="text-sm flex items-center gap-2 flex-wrap">
-          <Pill size={15} className="shrink-0" />
-          <span>Drug Interaction Check</span>
-          <Badge variant="outline" className="text-xs font-normal">
-            FDA Data
-          </Badge>
-        </CardTitle>
+      {/* Accent bar */}
+      <div className={cn('h-1 w-full', safe ? 'bg-emerald-500' : 'bg-amber-500')} />
+
+      {/* Header */}
+      <div className="px-4 pt-3 pb-2 flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <FlaskConical size={15} className={safe ? 'text-emerald-600' : 'text-amber-600'} />
+          <span className="text-sm font-semibold">Drug Interaction Analysis</span>
+        </div>
+        <Badge
+          variant="outline"
+          className="text-[10px] border-slate-200 text-slate-500 bg-slate-50 px-1.5 py-0 shrink-0"
+        >
+          FDA Data
+        </Badge>
+      </div>
+
+      {/* Drugs checked */}
+      <div className="px-4 pb-2">
         <p className="text-xs text-muted-foreground">
           Checked:{' '}
           {result.drugs.map((d, i) => (
             <span key={d}>
-              <span className="font-medium">{d}</span>
-              {i < result.drugs.length - 1 && ' + '}
+              <span className="font-semibold text-foreground">{d}</span>
+              {i < result.drugs.length - 1 && <span className="mx-1 text-muted-foreground">+</span>}
             </span>
           ))}
         </p>
-      </CardHeader>
-      <CardContent className="px-4 pb-3">
-        {result.noInteractionsFound ? (
-          <div className="flex items-start gap-2 text-green-700 dark:text-green-400 text-sm">
-            <CheckCircle size={15} className="mt-0.5 shrink-0" />
-            <span>
-              No known interactions found in FDA label data. This does not guarantee safety — always
-              verify with your pharmacist.
-            </span>
+      </div>
+
+      {/* Body */}
+      <div className="px-4 pb-4">
+        {safe ? (
+          <div className="flex items-start gap-2.5 rounded-lg bg-emerald-50 border border-emerald-200 p-3">
+            <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-600" />
+            <p className="text-xs text-emerald-800 leading-relaxed">
+              No known interactions found in FDA label data. Always verify with a pharmacist before
+              clinical use.
+            </p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {result.interactions.map((interaction, i) => (
-              <div key={i} className="text-sm border-b pb-2 last:border-0 last:pb-0">
-                <div className="flex items-center gap-1.5 font-medium text-orange-800 dark:text-orange-400 mb-1">
-                  <AlertCircle size={13} className="shrink-0" />
-                  <span>
-                    {interaction.drug1} + {interaction.drug2}
-                  </span>
+              <div
+                key={i}
+                className="rounded-lg bg-amber-50 border border-amber-200 p-3"
+              >
+                <div className="flex items-center gap-1.5 font-semibold text-xs text-amber-800 mb-1.5">
+                  <AlertCircle size={12} className="shrink-0" />
+                  {interaction.drug1} ↔ {interaction.drug2}
                 </div>
                 {interaction.description && (
-                  <p className="text-xs text-muted-foreground line-clamp-4">
+                  <p className="text-xs text-amber-900/80 leading-relaxed line-clamp-4">
                     {interaction.description}
                   </p>
                 )}
               </div>
             ))}
-            <p className="text-xs text-muted-foreground italic">
-              Source: FDA drug label data. Consult your pharmacist or doctor before making
-              medication changes.
+            <p className="text-[10px] text-muted-foreground italic pt-1">
+              Source: FDA drug label data. Consult clinical pharmacology resources for full details.
             </p>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

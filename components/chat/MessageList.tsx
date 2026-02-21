@@ -70,14 +70,22 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
 
               {/* Drug info card (simple text, shown inline) */}
               {drugInfoOutput?.found && (
-                <div className="ml-11 rounded-xl border bg-card p-4 text-sm space-y-1">
-                  <p className="font-semibold">{drugInfoOutput.brandName}</p>
-                  {drugInfoOutput.genericName && drugInfoOutput.genericName !== drugInfoOutput.brandName && (
-                    <p className="text-muted-foreground text-xs">Generic: {drugInfoOutput.genericName}</p>
-                  )}
-                  {drugInfoOutput.purpose && (
-                    <p className="text-xs text-muted-foreground mt-1">{drugInfoOutput.purpose}</p>
-                  )}
+                <div className="ml-11 rounded-xl border bg-card shadow-sm overflow-hidden">
+                  <div className="h-0.5 w-full bg-primary/40" />
+                  <div className="p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-foreground">{drugInfoOutput.brandName}</p>
+                      {drugInfoOutput.manufacturer && (
+                        <span className="text-[10px] text-muted-foreground border border-border rounded px-1.5 py-0.5 bg-muted">{drugInfoOutput.manufacturer}</span>
+                      )}
+                    </div>
+                    {drugInfoOutput.genericName && drugInfoOutput.genericName !== drugInfoOutput.brandName && (
+                      <p className="text-xs text-muted-foreground">Generic: <span className="font-medium">{drugInfoOutput.genericName}</span></p>
+                    )}
+                    {drugInfoOutput.purpose && (
+                      <p className="text-xs text-muted-foreground leading-relaxed border-t border-border/50 pt-1.5 mt-1">{drugInfoOutput.purpose}</p>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -87,13 +95,13 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
         {/* Loading indicator */}
         {isLoading && (
           <div className="flex gap-3 items-start">
-            <div className="w-8 h-8 rounded-full bg-secondary border border-border flex items-center justify-center shrink-0 mt-0.5">
-              <span className="text-xs">AI</span>
+            <div className="w-8 h-8 rounded-lg bg-card border border-border flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
+              <span className="text-primary text-[10px] font-bold tracking-tight">MD</span>
             </div>
-            <div className="space-y-2 flex-1 max-w-[80%]">
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-4 w-1/2" />
-              <Skeleton className="h-4 w-2/3" />
+            <div className="space-y-2 flex-1 max-w-[80%] pt-1">
+              <Skeleton className="h-3.5 w-3/4 rounded-md" />
+              <Skeleton className="h-3.5 w-1/2 rounded-md" />
+              <Skeleton className="h-3.5 w-2/3 rounded-md" />
             </div>
           </div>
         )}
