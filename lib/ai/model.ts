@@ -1,3 +1,4 @@
-import { anthropic } from '@ai-sdk/anthropic';
+import { google } from '@ai-sdk/google';
 
-export const diagnosticModel = anthropic('claude-sonnet-4-6');
+// Using Gemini 2.0 Flash for fast, multimodal medical analysis (supports images and documents)
+export const diagnosticModel = google('gemini-2.0-flash');

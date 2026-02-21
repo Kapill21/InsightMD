@@ -1,39 +1,54 @@
 import { TriageLevel } from '@/types/chat';
 import { cn } from '@/lib/utils';
-import { AlertTriangle, Ambulance, Home, Video } from 'lucide-react';
+import { AlertTriangle, Ambulance, Clock, Home, Video } from 'lucide-react';
 
 const TRIAGE_CONFIG: Record<
   TriageLevel,
   {
     label: string;
+    sublabel: string;
     icon: React.ElementType;
     containerClass: string;
     headerClass: string;
+    badgeClass: string;
+    accentBar: string;
   }
 > = {
   'self-care': {
     label: 'Self-Care',
+    sublabel: 'Monitor at home',
     icon: Home,
-    containerClass: 'border-green-300 bg-green-50 dark:bg-green-950/30 dark:border-green-800',
-    headerClass: 'text-green-800 dark:text-green-300',
+    containerClass: 'border-emerald-200 bg-emerald-50/80 dark:bg-emerald-950/20 dark:border-emerald-800',
+    headerClass: 'text-emerald-800 dark:text-emerald-300',
+    badgeClass: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+    accentBar: 'bg-emerald-500',
   },
   telehealth: {
-    label: 'Telehealth Recommended',
+    label: 'Telehealth',
+    sublabel: 'Virtual visit recommended',
     icon: Video,
-    containerClass: 'border-blue-300 bg-blue-50 dark:bg-blue-950/30 dark:border-blue-800',
-    headerClass: 'text-blue-800 dark:text-blue-300',
+    containerClass: 'border-sky-200 bg-sky-50/80 dark:bg-sky-950/20 dark:border-sky-800',
+    headerClass: 'text-sky-800 dark:text-sky-300',
+    badgeClass: 'bg-sky-100 text-sky-700 border-sky-200',
+    accentBar: 'bg-sky-500',
   },
   'urgent-care': {
-    label: 'Urgent Care Today',
+    label: 'Urgent Care',
+    sublabel: 'Seek care today',
     icon: AlertTriangle,
-    containerClass: 'border-orange-300 bg-orange-50 dark:bg-orange-950/30 dark:border-orange-800',
-    headerClass: 'text-orange-800 dark:text-orange-300',
+    containerClass: 'border-amber-300 bg-amber-50/80 dark:bg-amber-950/20 dark:border-amber-700',
+    headerClass: 'text-amber-800 dark:text-amber-300',
+    badgeClass: 'bg-amber-100 text-amber-700 border-amber-200',
+    accentBar: 'bg-amber-500',
   },
   er: {
-    label: 'Emergency Room / Call 911',
+    label: 'Emergency',
+    sublabel: 'Go to ER / Call 911',
     icon: Ambulance,
-    containerClass: 'border-red-400 bg-red-50 dark:bg-red-950/30 dark:border-red-700 animate-pulse',
+    containerClass: 'border-red-300 bg-red-50/80 dark:bg-red-950/20 dark:border-red-700',
     headerClass: 'text-red-800 dark:text-red-300',
+    badgeClass: 'bg-red-100 text-red-700 border-red-200',
+    accentBar: 'bg-red-500',
   },
 };
 
@@ -58,26 +73,49 @@ export function TriageBadge({
   return (
     <div
       className={cn(
-        'rounded-xl border-2 p-4 mt-3',
+        'rounded-xl border bg-card shadow-sm overflow-hidden mt-3',
         config.containerClass,
         className,
       )}
     >
-      <div className={cn('flex items-center gap-2 font-semibold text-sm', config.headerClass)}>
-        <Icon size={18} />
-        <span>Recommended Care: {config.label}</span>
+      {/* Colored accent bar at top */}
+      <div className={cn('h-1 w-full', config.accentBar)} />
+
+      <div className="px-4 pt-3 pb-4 space-y-2">
+        {/* Header row */}
+        <div className="flex items-center justify-between gap-2">
+          <div className={cn('flex items-center gap-2 font-semibold text-sm', config.headerClass)}>
+            <Icon size={16} />
+            <span>{config.label}</span>
+          </div>
+          <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full border', config.badgeClass)}>
+            {config.sublabel}
+          </span>
+        </div>
+
+        {/* Timeframe */}
+        {timeframe && (
+          <div className="flex items-center gap-1.5">
+            <Clock size={12} className={config.headerClass} />
+            <p className={cn('text-xs font-semibold', config.headerClass)}>{timeframe}</p>
+          </div>
+        )}
+
+        {/* Primary concern */}
+        {primaryConcern && (
+          <p className="text-xs text-muted-foreground">
+            <span className="font-semibold text-foreground">Primary concern: </span>
+            {primaryConcern}
+          </p>
+        )}
+
+        {/* Reasoning */}
+        {reasoning && (
+          <p className="text-xs text-muted-foreground/80 leading-relaxed border-t border-border/50 pt-2 mt-1">
+            {reasoning}
+          </p>
+        )}
       </div>
-      {timeframe && (
-        <p className={cn('text-sm font-medium mt-1.5', config.headerClass)}>{timeframe}</p>
-      )}
-      {primaryConcern && (
-        <p className="text-xs text-muted-foreground mt-1">
-          <span className="font-medium">Primary concern:</span> {primaryConcern}
-        </p>
-      )}
-      {reasoning && (
-        <p className="text-xs text-muted-foreground mt-1 opacity-80">{reasoning}</p>
-      )}
     </div>
   );
 }

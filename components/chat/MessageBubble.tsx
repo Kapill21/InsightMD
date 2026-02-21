@@ -11,10 +11,7 @@ interface MessageBubbleProps {
 export function MessageBubble({ message }: MessageBubbleProps) {
   const isUser = message.role === 'user';
 
-  // Extract only text parts for the bubble
   const textParts = message.parts.filter((p) => p.type === 'text');
-
-  // Extract image file parts
   const fileParts = message.parts.filter((p) => p.type === 'file');
 
   if (textParts.length === 0 && fileParts.length === 0) return null;
@@ -24,28 +21,31 @@ export function MessageBubble({ message }: MessageBubbleProps) {
       {/* Avatar */}
       <div
         className={cn(
-          'w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5',
+          'w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 shadow-sm',
           isUser
             ? 'bg-primary text-primary-foreground'
-            : 'bg-secondary border border-border text-secondary-foreground',
+            : 'bg-card border border-border text-primary shadow-sm',
         )}
       >
-        {isUser ? <User size={15} /> : <Stethoscope size={15} />}
+        {isUser ? <User size={14} /> : <Stethoscope size={14} />}
       </div>
 
       <div className={cn('max-w-[80%] space-y-2', isUser && 'items-end flex flex-col')}>
+        {/* Role label */}
+        <p className={cn('text-[10px] font-semibold uppercase tracking-wider mb-1',
+          isUser ? 'text-right text-muted-foreground' : 'text-muted-foreground'
+        )}>
+          {isUser ? 'Patient / Clinician' : 'InsightMD'}
+        </p>
+
         {/* Image attachments */}
         {fileParts.map((part, i) => {
           if (part.type !== 'file') return null;
           const filePart = part as { type: 'file'; mediaType: string; url: string };
           if (!filePart.mediaType?.startsWith('image/')) return null;
           return (
-            <div key={i} className="rounded-xl overflow-hidden max-w-xs border border-border">
-              <img
-                src={filePart.url}
-                alt="Uploaded medical image"
-                className="w-full h-auto object-cover max-h-64"
-              />
+            <div key={i} className="rounded-xl overflow-hidden max-w-xs border border-border shadow-sm">
+              <img src={filePart.url} alt="Clinical image" className="w-full h-auto object-cover max-h-64" />
             </div>
           );
         })}
@@ -57,10 +57,10 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             <div
               key={i}
               className={cn(
-                'rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap',
+                'rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap shadow-sm',
                 isUser
                   ? 'bg-primary text-primary-foreground rounded-tr-sm'
-                  : 'bg-muted rounded-tl-sm',
+                  : 'bg-card border border-border text-foreground rounded-tl-sm',
               )}
             >
               {part.text}
