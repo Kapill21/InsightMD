@@ -50,13 +50,23 @@ function splitParagraphs(text: string): string[] {
 }
 
 function extractName(text: string): string | undefined {
+  // First line is a bare full name (e.g. "James Whitfield\nDOB: ...")
+  const firstLine = text.split(/\r?\n/)[0]?.trim() ?? '';
+  if (/^[A-Z][a-z]+(?: [A-Z][a-z]+){1,3}$/.test(firstLine)) return firstLine;
+
+  // Labeled formats: "Name: John Smith", "Patient: John Smith", "Patient Name: John Smith"
+  const labeled = text.match(/\b(?:patient\s+name|patient|name)\s*[:=]\s*([A-Za-z][A-Za-z\s'\-\.]{2,60}?)(?:\s*[,\n]|\s+(?:age|dob|mrn|gender|\d{1,3}\s*[MFmf]\b))/i)?.[1]?.trim()
+    ?? text.match(/\b(?:patient\s+name|patient|name)\s*[:=]\s*([A-Za-z][A-Za-z\s'\-\.]{2,60})\s*$/im)?.[1]?.trim();
+  if (labeled) return cleanParagraph(labeled);
+
+  // Inline format: "John Smith 45M" or "John Smith 45 M" at line start
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
 
   for (const line of lines) {
-    const match = line.match(/^([A-Za-z][A-Za-z\s'\-]{2,80}?)\s+\d{1,3}\s*[MFmf]\b/);
+    const match = line.match(/^([A-Za-z][A-Za-z\s'\-]{2,60}?)\s+\d{1,3}\s*[MFmf]\b/);
     if (match?.[1]) return cleanParagraph(match[1]);
   }
 
@@ -191,6 +201,95 @@ function confidenceIsHighForFastPath(soap: {
     soap.assessment.length >= 20 &&
     soap.plan.length >= 20
   );
+}
+
+/**
+ * Parses SOAP notes that have explicit labeled section headers
+ * (Subjective:, Objective:, Assessment:, Plan:) and patient info fields
+ * (Patient:, DOB:, MRN:, Gender:). Zero AI — pure regex, instant.
+ */
+export function tryParseLabeledSoapNote(text: string): FastSoapParseResult | null {
+  // Require at least Subjective + Objective or Assessment headers
+  const hasSubjective = /^Subjective\s*:/im.test(text);
+  const hasObjective = /^Objective\s*:/im.test(text);
+  const hasAssessment = /^Assessment\s*:/im.test(text);
+
+  if (!hasSubjective || (!hasObjective && !hasAssessment)) return null;
+
+  // Extract content between consecutive labeled sections
+  const extractSection = (startLabel: RegExp, ...stopLabels: RegExp[]): string => {
+    const startMatch = text.match(startLabel);
+    if (!startMatch?.index === undefined) return '';
+    const startIdx = (startMatch!.index ?? 0) + startMatch![0].length;
+    let endIdx = text.length;
+    for (const stop of stopLabels) {
+      const stopMatch = text.slice(startIdx).match(stop);
+      if (stopMatch?.index !== undefined) {
+        endIdx = Math.min(endIdx, startIdx + stopMatch.index);
+      }
+    }
+    return text.slice(startIdx, endIdx).trim();
+  };
+
+  const subjective = cleanParagraph(
+    extractSection(/^Subjective\s*:/im, /^Objective\s*:/im, /^Assessment\s*:/im, /^Plan\s*:/im),
+  );
+  const objective = cleanParagraph(
+    extractSection(/^Objective\s*:/im, /^Assessment\s*:/im, /^Plan\s*:/im),
+  );
+  const assessment = cleanParagraph(
+    extractSection(/^Assessment\s*:/im, /^Plan\s*:/im),
+  );
+  const plan = cleanParagraph(
+    extractSection(/^Plan\s*:/im),
+  );
+
+  // Require at least 3 meaningful sections
+  const populated = [subjective, objective, assessment, plan].filter((s) => s.length > 10);
+  if (populated.length < 3) return null;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const soapNote = { subjective, objective, assessment, plan };
+  const observations = extractObservation(text);
+  const conditions = extractConditions(assessment);
+
+  // Visit date from "Visit Date: YYYY-MM-DD" or today
+  const visitDate =
+    normalizeVisitDate(text.match(/\bvisit\s+date\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b/i)?.[1]) ?? today;
+
+  const soapNoteText = [
+    `Subjective: ${subjective}`,
+    `Objective: ${objective}`,
+    `Assessment: ${assessment}`,
+    `Plan: ${plan}`,
+  ].join('\n\n');
+
+  return {
+    payload: {
+      transcript: cleanParagraph(text.replace(/\s+/g, ' ')).slice(0, 1500),
+      soapNote,
+      conditions,
+      keyObservations: observations,
+      patient: {
+        externalId: text.match(/\bmrn\s*[:=]?\s*([A-Za-z0-9\-_.]+)/i)?.[1]?.trim(),
+        name: extractName(text),
+        gender: extractGender(text),
+        birthDate: extractDate(text, /\bdob\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b/i),
+      },
+      encounter: {
+        reason: firstSentence(subjective),
+        startedAt: visitDate,
+        endedAt: visitDate,
+        classCode: 'AMB',
+      },
+    },
+    soapNoteText,
+  };
+}
+
+function normalizeVisitDate(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
 }
 
 export function tryBuildFastSoapExportPayload(text: string): FastSoapParseResult | null {

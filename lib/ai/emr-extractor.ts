@@ -1,4 +1,4 @@
-import { generateObject, generateText } from 'ai';
+import { generateObject, generateText, LanguageModel } from 'ai';
 import { z } from 'zod';
 import { diagnosticModel, fastModel } from './model';
 import { EMREntry, EMRSourceType } from '@/types/emr';
@@ -108,9 +108,10 @@ const EMRSchema = z.object({
 export async function extractEMREntry(
   text: string,
   sourceType: EMRSourceType = 'mixed',
+  model: LanguageModel = diagnosticModel,
 ): Promise<EMREntry> {
   const { object } = await generateObject({
-    model: diagnosticModel,
+    model,
     schema: EMRSchema,
     system: `You are a clinical documentation specialist. Extract structured EMR (Electronic Medical Record) data from the provided clinical text into SOAP note format.
 
@@ -122,6 +123,7 @@ Guidelines:
 
 Notes:
 - Text may include a "Patient Information" or "Patient Encounter Details" header followed by bullet points; capture demographic fields (name, age, sex, DOB, MRN) wherever they appear.
+- If the very first line of the text is a standalone proper name (e.g. "James Whitfield") followed by demographic lines (DOB, MRN, Gender), treat that first line as the patient name.
 
 Rules:
 - Only extract what is explicitly stated - do not infer or fabricate data
@@ -412,7 +414,11 @@ function buildHeuristicPayload(text: string, today: string): ExtractedExportPayl
   const compact = text.replace(/\s+/g, ' ').trim();
   const sentences = compact.split(/(?<=[.!?])\s+/).filter(Boolean);
 
+  const firstLine = text.split(/\r?\n/)[0]?.trim() ?? '';
   const patientName =
+    (/^[A-Z][a-z]+(?: [A-Z][a-z]+){1,3}$/.test(firstLine) ? firstLine : undefined) ??
+    text.match(/\b(?:patient\s+name|patient|name)\s*[:=]\s*([A-Za-z][A-Za-z\s'\-\.]{2,60}?)(?:\s*[,\n]|\s+(?:age|dob|mrn|gender|\d{1,3}\s*[MFmf]\b))/i)?.[1]?.trim() ??
+    text.match(/\b(?:patient\s+name|patient|name)\s*[:=]\s*([A-Za-z][A-Za-z\s'\-\.]{2,60})\s*$/im)?.[1]?.trim() ??
     text.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\s+is\s+(?:an?\s+)?\d{1,3}-year-old\b/)?.[1] ??
     text.match(/\bpatient(?:\s+name)?\s*[:=]\s*([A-Za-z][A-Za-z\s'.-]{2,80})/i)?.[1]?.trim();
   const patientGender = normalizeGender(

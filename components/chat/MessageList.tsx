@@ -190,13 +190,19 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
     };
   }, []);
 
+  // Deduplicate by ID — when setMessages is called externally alongside the AI SDK's
+  // internal streaming state, the same message ID can appear twice in the array.
+  const dedupedMessages = messages.filter(
+    (msg, index, arr) => arr.findIndex((m) => m.id === msg.id) === index,
+  );
+
   return (
     <div
       ref={scrollContainerRef}
       className="flex-1 min-h-0 overflow-y-auto"
     >
       <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-        {messages.map((message) => {
+        {dedupedMessages.map((message) => {
           const triageOutput = findToolOutput(message, 'set_triage_level') as
             | TriageAssessment
             | undefined;

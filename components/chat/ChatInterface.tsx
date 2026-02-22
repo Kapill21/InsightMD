@@ -178,6 +178,10 @@ function getTextFromMessage(message: UIMessage): string {
     .trim();
 }
 
+function dedupeMessages(messages: UIMessage[]): UIMessage[] {
+  return messages.filter((msg, index, arr) => arr.findIndex((m) => m.id === msg.id) === index);
+}
+
 function hasSoapContextInChat(messages: UIMessage[]): boolean {
   return messages.some((message) => {
     const text = getTextFromMessage(message);
@@ -375,7 +379,7 @@ export function ChatInterface() {
       const fullChat = await loadChat(user.id, chatId);
       if (fullChat) {
         setActiveChatId(chatId);
-        setMessages(fullChat.messages);
+        setMessages(dedupeMessages(fullChat.messages));
         if (!hasSoapContextInChat(fullChat.messages)) {
           setLastSoapText('');
           setLastExportedSoapNote('');
@@ -503,7 +507,7 @@ export function ChatInterface() {
             // Load the first chat's messages
             const firstChat = await loadChat(user.id, formattedChats[0].id);
             if (firstChat) {
-              setMessages(firstChat.messages);
+              setMessages(dedupeMessages(firstChat.messages));
             }
           } else {
             const freshId = createSessionId();
@@ -515,7 +519,7 @@ export function ChatInterface() {
           try {
             const cachedMessages = localStorage.getItem('insightmd_guest_messages');
             if (cachedMessages) {
-              setMessages(JSON.parse(cachedMessages));
+              setMessages(dedupeMessages(JSON.parse(cachedMessages) as UIMessage[]));
             }
           } catch (err) {
             console.error('Error loading cached messages:', err);
@@ -671,9 +675,19 @@ export function ChatInterface() {
     }
 
     // Auto-export raw SOAP payloads sent directly in chat.
-    if (text && looksLikeSoapPayload(text) && !isSoapGenerationRequest(text)) {
+    // Return early so the AI doesn't also analyze the note (which causes double exports
+    // and unnecessary medical commentary).
+    if (text && looksLikeSoapPayload(text) && !isSoapGenerationRequest(text) && (!processedFiles || processedFiles.length === 0)) {
+      const userMessage: UIMessage = {
+        id: `user-direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+      };
+      setMessages((prev) => [...prev, userMessage]);
+      appendAssistantStatusMessage('SOAP note detected. Exporting to EMR...');
       setLastSoapText(text);
-      triggerAutoExport(text);
+      triggerAutoExport(text, true);
+      return;
     }
 
     sendMessage({ text, files: processedFiles });
