@@ -44,6 +44,35 @@ export async function POST(request: Request) {
       );
     }
 
+    // Voice dictation uses the fast model (generateText / 4B) first — ~5x faster than
+    // generateObject and purpose-built for unstructured transcripts. Falls back to the
+    // thorough generateObject path only if this fails.
+    if (sourceType === 'dictation') {
+      try {
+        const extracted = await extractExportPayload(text);
+        const soapNoteText = [
+          `Subjective: ${extracted.soapNote.subjective}`,
+          `Objective: ${extracted.soapNote.objective}`,
+          `Assessment: ${extracted.soapNote.assessment}`,
+          `Plan: ${extracted.soapNote.plan}`,
+        ].join('\n\n');
+        const result = await sendToConfiguredEmr({
+          transcript: extracted.transcript,
+          soapNote: extracted.soapNote,
+          conditions: extracted.conditions,
+          keyObservations: extracted.keyObservations,
+          patient: extracted.patient,
+          encounter: extracted.encounter,
+        });
+        return NextResponse.json(
+          { ...result.body, soapNoteText, extractionMode: 'generate-text' },
+          { status: result.status },
+        );
+      } catch (dictationErr) {
+        console.error('[auto-export] fast dictation extraction failed, falling back:', dictationErr);
+      }
+    }
+
     // Primary extraction path: mirror normal SOAP->EMR conversion by using
     // generateObject extraction and shared export-payload builder.
     try {
@@ -60,7 +89,8 @@ export async function POST(request: Request) {
     }
 
     // Fallback extraction path for generation-style requests when JSON mode is unavailable.
-    if (isGenerationRequest) {
+    // Dictation already attempted this above, so skip to avoid a redundant call.
+    if (isGenerationRequest && sourceType !== 'dictation') {
       try {
         const extracted = await extractExportPayload(text);
         const soapNoteText = [

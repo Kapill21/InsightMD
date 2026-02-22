@@ -47,8 +47,14 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
 
   const { isListening, isSupported, isTranscribing, startListening, stopListening } = useVoiceInput({
     onResult: (transcript) => {
-      setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      setError('');
+      if (isSpeechMode) {
+        // Auto-submit immediately in speech mode — no manual Send press needed.
+        setError('');
+        onSend(transcript.trim());
+      } else {
+        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        setError('');
+      }
     },
     onError: (err) => setError(err),
   });
