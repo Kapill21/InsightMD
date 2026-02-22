@@ -53,11 +53,11 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         className={cn(
           'w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 shadow-sm',
           isUser
-            ? 'bg-primary text-primary-foreground'
-            : 'bg-card border border-border text-primary shadow-sm',
+            ? 'bg-purple-600 text-white'
+            : 'icon-bg-purple',
         )}
       >
-        {isUser ? <User size={14} /> : <Stethoscope size={14} />}
+        {isUser ? <User size={14} className="text-white" /> : <Stethoscope size={14} className="text-purple-400" />}
       </div>
 
       <div className={cn('max-w-[80%] space-y-2', isUser && 'items-end flex flex-col')}>
@@ -91,7 +91,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
                   'w-full max-w-xs rounded-xl border shadow-sm px-3 py-2.5 flex items-center justify-between gap-2',
                   isUser
                     ? 'bg-primary/15 border-primary/30 text-foreground'
-                    : 'bg-card border-border text-foreground',
+                    : 'bg-card/80 backdrop-blur-sm border-border text-foreground',
                 )}
               >
                 <span className="flex items-center gap-2 min-w-0">
@@ -123,8 +123,8 @@ export function MessageBubble({ message }: MessageBubbleProps) {
               className={cn(
                 'rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap shadow-sm',
                 isUser
-                  ? 'bg-primary text-primary-foreground rounded-tr-sm'
-                  : 'bg-card border border-border text-foreground rounded-tl-sm',
+                  ? 'message-user rounded-tr-sm'
+                  : 'message-assistant rounded-tl-sm',
               )}
             >
               {isUser ? (
