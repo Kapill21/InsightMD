@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { extractEMREntry } from '@/lib/ai/emr-extractor';
-import { buildExportPayloadFromEntry } from '@/lib/emr/export-payload';
+import { extractEMREntry, extractExportPayload } from '@/lib/ai/emr-extractor';
+import { buildExportPayloadFromEntry, buildSoapTextFromEntry } from '@/lib/emr/export-payload';
 import { sendToConfiguredEmr } from '@/lib/emr/send-export';
+import { tryBuildFastSoapExportPayload } from '@/lib/emr/fast-soap-parser';
 import {
-  buildGeneratedSoapPackage,
   getSoapRequestContext,
   isSoapGenerationRequest,
   looksLikeSoapPayload,
@@ -20,9 +20,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: parsed.error.flatten() }, { status: 400 });
   }
 
+  const { text } = parsed.data;
+
   try {
-    const isGenerationRequest = isSoapGenerationRequest(parsed.data.text);
-    const isStructuredSoapPayload = looksLikeSoapPayload(parsed.data.text);
+    const isGenerationRequest = isSoapGenerationRequest(text);
+    const isStructuredSoapPayload = looksLikeSoapPayload(text);
 
     if (!isGenerationRequest && !isStructuredSoapPayload) {
       return NextResponse.json(
@@ -31,55 +33,55 @@ export async function POST(request: Request) {
       );
     }
 
-    // Deterministic generation path: parse provided parameters and map them to
-    // SOAP + FHIR payload fields without relying on model behavior.
-    if (isGenerationRequest) {
-      const generated = buildGeneratedSoapPackage(parsed.data.text);
-      const generatedResult = await sendToConfiguredEmr({
-        transcript: generated.soapNoteText,
-        soapNote: generated.soapNoteText,
-        conditions: generated.conditions,
-        keyObservations: generated.keyObservations,
-        patient: generated.patient,
-        encounter: generated.encounter,
-      });
-
+    const fastResult = tryBuildFastSoapExportPayload(text);
+    if (fastResult) {
+      const result = await sendToConfiguredEmr(fastResult.payload);
       return NextResponse.json(
-        {
-          ...generatedResult.body,
-          soapNoteText: generated.soapNoteText,
-        },
-        { status: generatedResult.status },
+        { ...result.body, soapNoteText: fastResult.soapNoteText, extractionMode: 'fast-path' },
+        { status: result.status },
       );
     }
 
-    // Structured SOAP payload path: try full extraction first
+    // Generation request (free-form notes): use generateText-based extractor which
+    // works with providers that don't support generateObject / JSON schema mode.
+    if (isGenerationRequest) {
+      try {
+        const extracted = await extractExportPayload(text);
+        const soapNoteText = [
+          `Subjective: ${extracted.soapNote.subjective}`,
+          `Objective: ${extracted.soapNote.objective}`,
+          `Assessment: ${extracted.soapNote.assessment}`,
+          `Plan: ${extracted.soapNote.plan}`,
+        ].join('\n\n');
+        const result = await sendToConfiguredEmr({
+          transcript: extracted.transcript,
+          soapNote: extracted.soapNote,
+          conditions: extracted.conditions,
+          keyObservations: extracted.keyObservations,
+          patient: extracted.patient,
+          encounter: extracted.encounter,
+        });
+        return NextResponse.json({ ...result.body, soapNoteText }, { status: result.status });
+      } catch (genErr) {
+        console.error('[auto-export] generateText extraction failed:', genErr);
+        // Fall through to structured SOAP path or hard fallback below.
+      }
+    }
+
+    // Structured SOAP payload path: try generateObject-based extraction first.
     try {
-      const entry = await extractEMREntry(parsed.data.text, 'mixed');
+      const entry = await extractEMREntry(text, 'mixed');
       const payload = buildExportPayloadFromEntry(entry);
-      const soapNoteText =
-        typeof payload.soapNote === 'string'
-          ? payload.soapNote
-          : [
-              `Subjective: ${payload.soapNote.subjective ?? 'N/A'}`,
-              `Objective: ${payload.soapNote.objective ?? 'N/A'}`,
-              `Assessment: ${payload.soapNote.assessment ?? 'N/A'}`,
-              `Plan: ${payload.soapNote.plan ?? 'N/A'}`,
-            ].join('\n');
+      const soapNoteText = buildSoapTextFromEntry(entry);
       const result = await sendToConfiguredEmr(payload);
-      return NextResponse.json(
-        {
-          ...result.body,
-          soapNoteText,
-        },
-        { status: result.status },
-      );
+      return NextResponse.json({ ...result.body, soapNoteText }, { status: result.status });
     } catch {
-      // Fallback: preserve the user's SOAP text and basic demographics.
-      const context = getSoapRequestContext(parsed.data.text);
+      // Last resort: send the raw text as the SOAP note with whatever demographics
+      // the regex parser can pull out.
+      const context = getSoapRequestContext(text);
       const fallbackResult = await sendToConfiguredEmr({
-        transcript: parsed.data.text,
-        soapNote: parsed.data.text,
+        transcript: text,
+        soapNote: text,
         patient: {
           externalId: context.mrn ?? `AUTO-${Date.now()}`,
           name: context.name,
@@ -94,10 +96,7 @@ export async function POST(request: Request) {
       });
 
       return NextResponse.json(
-        {
-          ...fallbackResult.body,
-          soapNoteText: parsed.data.text,
-        },
+        { ...fallbackResult.body, soapNoteText: text },
         { status: fallbackResult.status },
       );
     }
