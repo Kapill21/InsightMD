@@ -120,6 +120,9 @@ Guidelines:
 - Assessment: Diagnoses with ICD-10 codes where identifiable; mark primary vs. differential vs. secondary
 - Plan: Treatment plan, medication orders (name, dose, frequency, route, duration), referrals, follow-up
 
+Notes:
+- Text may include a "Patient Information" or "Patient Encounter Details" header followed by bullet points; capture demographic fields (name, age, sex, DOB, MRN) wherever they appear.
+
 Rules:
 - Only extract what is explicitly stated — do not infer or fabricate data
 - Preserve original values verbatim (e.g., "BP 130/85" → bloodPressure: "130/85 mmHg")
