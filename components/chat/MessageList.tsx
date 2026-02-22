@@ -107,8 +107,8 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   const lastAssistantHasText =
     lastMessage?.role === 'assistant' &&
     lastMessage.parts.some((p) => p.type === 'text' && (p as { type: 'text'; text: string }).text.trim().length > 0);
-  const shouldShowTypingIndicator =
-    isLoading && (!lastAssistantHasText || lastMessage?.role === 'user' || messages.length === 0);
+  // Show typing indicator any time the model is loading, regardless of prior messages
+  const shouldShowTypingIndicator = isLoading;
 
   useEffect(() => {
     const el = scrollContainerRef.current;
