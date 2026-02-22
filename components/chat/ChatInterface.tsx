@@ -1,8 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useChat } from '@ai-sdk/react';
 import { UIMessage } from 'ai';
+import { useUser, SignOutButton, SignInButton } from '@clerk/nextjs';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
 import {
@@ -12,23 +14,23 @@ import {
   FileText,
   FlaskConical,
   Home,
+  LogOut,
   MessageSquarePlus,
   Moon,
   ShieldCheck,
   Stethoscope,
   Sun,
   Trash2,
+  User,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useTheme } from 'next-themes';
-
-const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
-const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
+import { saveChat, loadChat, getUserChats, deleteChat as deleteSupabaseChat } from '@/lib/supabase/chats';
 
 interface StoredChatSession {
   id: string;
   title: string;
-  updatedAt: number;
+  updatedAt: string;
   messages: UIMessage[];
 }
 
@@ -101,6 +103,7 @@ function pickRandom<T>(arr: T[], count: number): T[] {
 }
 
 export function ChatInterface() {
+  const { user, isLoaded } = useUser();
   const { messages, sendMessage, status, error, setMessages } = useChat();
   const hasLoadedCacheRef = useRef(false);
   const lastHandledErrorRef = useRef<string>('');
@@ -128,27 +131,10 @@ export function ChatInterface() {
     return text.length > 52 ? `${text.slice(0, 52)}…` : text;
   };
 
-  const loadSessions = (): StoredChatSession[] => {
-    try {
-      const raw = localStorage.getItem(CHAT_SESSIONS_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw) as StoredChatSession[];
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter((session) => Array.isArray(session.messages));
-    } catch {
-      return [];
-    }
-  };
-
   const createSessionId = () => `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   const setActiveChatId = (id: string) => {
     setActiveChatIdState(id);
-    try {
-      localStorage.setItem(ACTIVE_CHAT_ID_KEY, id);
-    } catch {
-      // Ignore storage errors.
-    }
   };
 
   const startNewChat = () => {
@@ -158,113 +144,167 @@ export function ChatInterface() {
     setMessages([]);
   };
 
-  const switchToChat = (chatId: string) => {
-    if (isLoading) return;
+  const switchToChat = async (chatId: string) => {
+    if (isLoading || !user?.id) return;
     const session = sessions.find((item) => item.id === chatId);
     if (!session) return;
-    setActiveChatId(chatId);
-    setMessages(session.messages);
+    
+    try {
+      // Load full chat with messages from Supabase
+      const fullChat = await loadChat(user.id, chatId);
+      if (fullChat) {
+        setActiveChatId(chatId);
+        setMessages(fullChat.messages);
+      } else {
+        setActiveChatId(chatId);
+        setMessages([]);
+      }
+    } catch (error) {
+      console.error('Error loading chat:', error);
+      setActiveChatId(chatId);
+      setMessages([]);
+    }
   };
 
-  const deleteChat = useCallback((chatId: string) => {
-    if (isLoading) return;
+  const deleteChat = useCallback(async (chatId: string) => {
+    if (isLoading || !user?.id) return;
     if (sessions.length <= 1) return;
 
-    const next = sessions.filter((session) => session.id !== chatId);
-
     try {
-      localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage errors.
+      await deleteSupabaseChat(user.id, chatId);
+      
+      const next = sessions.filter((session) => session.id !== chatId);
+      setSessions(next);
+
+      if (activeChatId === chatId) {
+        const fallback = [...next].sort((a, b) => 
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        )[0];
+        if (fallback) {
+          setActiveChatId(fallback.id);
+          setMessages(fallback.messages);
+        } else {
+          const freshId = createSessionId();
+          setActiveChatId(freshId);
+          setMessages([]);
+        }
+      }
+    } catch (error) {
+      console.error('Error deleting chat:', error);
     }
+  }, [isLoading, sessions, activeChatId, setMessages, user?.id]);
 
-    setSessions(next);
+  const sortedSessions = [...sessions].sort((a, b) => 
+    new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
 
-    if (activeChatId === chatId) {
-      const fallback = [...next].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      if (fallback) {
-        setActiveChatId(fallback.id);
-        setMessages(fallback.messages);
-      } else {
+  // Load sessions (from Supabase if logged in, or localStorage if not)
+  useEffect(() => {
+    if (!isLoaded) return;
+
+    const loadChats = async () => {
+      try {
+        if (user?.id) {
+          // Logged in: load from Supabase
+          const userChats = await getUserChats(user.id);
+          if (userChats.length > 0) {
+            const formattedChats: StoredChatSession[] = userChats.map((chat: any) => ({
+              id: chat.id,
+              title: chat.title,
+              updatedAt: chat.updated_at,
+              messages: [],
+            }));
+            setSessions(formattedChats);
+            setActiveChatIdState(formattedChats[0].id);
+            
+            // Load the first chat's messages
+            const firstChat = await loadChat(user.id, formattedChats[0].id);
+            if (firstChat) {
+              setMessages(firstChat.messages);
+            }
+          } else {
+            const freshId = createSessionId();
+            setActiveChatId(freshId);
+            setMessages([]);
+          }
+        } else {
+          // Not logged in: load from localStorage
+          try {
+            const cachedMessages = localStorage.getItem('insightmd_guest_messages');
+            if (cachedMessages) {
+              setMessages(JSON.parse(cachedMessages));
+            }
+          } catch (err) {
+            console.error('Error loading cached messages:', err);
+          }
+          
+          const freshId = createSessionId();
+          setActiveChatId(freshId);
+          setSessions([]);
+        }
+      } catch (error) {
+        console.error('Error loading chats:', error);
         const freshId = createSessionId();
         setActiveChatId(freshId);
         setMessages([]);
+      } finally {
+        hasLoadedCacheRef.current = true;
       }
-    }
-  }, [isLoading, sessions, activeChatId, setMessages]);
+    };
 
-  const sortedSessions = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+    loadChats();
+  }, [isLoaded, user?.id, setMessages]);
 
+  // Save chat (to Supabase if logged in, or localStorage if not)
   useEffect(() => {
-    const cachedSessions = loadSessions();
-    setSessions(cachedSessions);
-
-    try {
-      const activeId = localStorage.getItem(ACTIVE_CHAT_ID_KEY);
-      const activeSession = activeId
-        ? cachedSessions.find((session) => session.id === activeId)
-        : cachedSessions[0];
-
-      if (activeSession) {
-        setActiveChatIdState(activeSession.id);
-        setMessages(activeSession.messages);
-      } else {
-        const freshId = createSessionId();
-        setActiveChatId(freshId);
-        setMessages([]);
-      }
-    } catch {
-      const freshId = createSessionId();
-      setActiveChatId(freshId);
-      setMessages([]);
-    } finally {
-      hasLoadedCacheRef.current = true;
-    }
-  }, [setMessages]);
-
-  useEffect(() => {
-    if (!hasLoadedCacheRef.current) return;
-
-    if (!activeChatId) return;
+    if (!hasLoadedCacheRef.current || !activeChatId) return;
 
     const chatId = activeChatId;
-
     const title = buildSessionTitle(messages);
 
-    setSessions((prev) => {
-      const existingSession = prev.find((session) => session.id === chatId);
-      const previousSnapshot = existingSession ? JSON.stringify(existingSession.messages) : '';
-      const currentSnapshot = JSON.stringify(messages);
-      const messagesChanged = previousSnapshot !== currentSnapshot;
-
-      const nextSession: StoredChatSession = {
-        id: chatId,
-        title,
-        updatedAt: messagesChanged ? Date.now() : existingSession?.updatedAt ?? Date.now(),
-        messages,
-      };
-
-      const index = prev.findIndex((session) => session.id === chatId);
-      const updatedSessions =
-        index >= 0
-          ? prev.map((session, i) => (i === index ? nextSession : session))
-          : [nextSession, ...prev];
-
+    const performSave = async () => {
       try {
-        localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(updatedSessions));
-      } catch {
-        // Ignore storage errors.
-      }
+        if (user?.id) {
+          // Save to Supabase if logged in
+          await saveChat(user.id, chatId, title, messages);
+          
+          // Update local sessions state
+          setSessions((prev) => {
+            const existingIndex = prev.findIndex((s) => s.id === chatId);
+            const now = new Date().toISOString();
+            
+            const nextSession: StoredChatSession = {
+              id: chatId,
+              title,
+              updatedAt: now,
+              messages,
+            };
 
-      return updatedSessions;
-    });
-  }, [messages, activeChatId]);
+            if (existingIndex >= 0) {
+              return prev.map((s, i) => i === existingIndex ? nextSession : s);
+            } else {
+              return [nextSession, ...prev];
+            }
+          });
+        } else {
+          // Save to localStorage if not logged in (guest mode)
+          localStorage.setItem('insightmd_guest_messages', JSON.stringify(messages));
+        }
+      } catch (error) {
+        console.error('Error saving chat:', error);
+      }
+    };
+
+    const debounceTimer = setTimeout(performSave, 1000);
+    return () => clearTimeout(debounceTimer);
+  }, [messages, activeChatId, user?.id]);
 
   const handleSend = (text: string, files?: FileList) => {
     if (!text && !files) return;
 
     if (!activeChatId) {
-      setActiveChatId(createSessionId());
+      const newId = createSessionId();
+      setActiveChatId(newId);
     }
 
     sendMessage({ text, files });
@@ -302,6 +342,17 @@ export function ChatInterface() {
 
     lastHandledErrorRef.current = error.message;
   }, [error, setMessages]);
+
+  if (!isLoaded) {
+    return (
+      <div className="flex items-center justify-center h-screen bg-background">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-3"></div>
+          <p className="text-muted-foreground">Loading...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -456,6 +507,34 @@ export function ChatInterface() {
                   <Moon size={14} className="text-muted-foreground" />
                 )}
               </button>
+            )}
+            
+            {user && (
+              <div className="flex items-center gap-2 pl-2 border-l border-border">
+                <div className="flex flex-col items-end">
+                  <p className="text-xs font-medium text-foreground">{user.emailAddresses?.[0]?.emailAddress}</p>
+                  <p className="text-[10px] text-muted-foreground">Logged in</p>
+                </div>
+                <SignOutButton redirectUrl="/">
+                  <button
+                    type="button"
+                    className="w-8 h-8 rounded-md border border-border bg-card flex items-center justify-center hover:bg-destructive/10 hover:border-destructive/50 transition-colors"
+                    title="Sign out"
+                  >
+                    <LogOut size={14} className="text-muted-foreground" />
+                  </button>
+                </SignOutButton>
+              </div>
+            )}
+            {!user && (
+              <SignInButton mode="modal">
+                <button
+                  type="button"
+                  className="px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                >
+                  Sign In
+                </button>
+              </SignInButton>
             )}
           </div>
         </header>
