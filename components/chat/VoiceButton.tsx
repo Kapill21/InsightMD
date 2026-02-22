@@ -16,16 +16,16 @@ export function VoiceButton({ isListening, onStart, onStop, disabled }: VoiceBut
       type="button"
       onClick={isListening ? onStop : onStart}
       disabled={disabled}
-      title={isListening ? 'Stop voice input' : 'Dictate symptoms (voice-to-text)'}
+      title={isListening ? 'Stop voice input' : 'Dictate symptoms'}
       className={cn(
-        'w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-all',
+        'w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-all',
         isListening
           ? 'bg-red-600 border border-red-600 text-white shadow-md shadow-red-500/30 animate-pulse'
           : 'input-icon',
         disabled && 'opacity-40 cursor-not-allowed',
       )}
     >
-      {isListening ? <MicOff size={16} /> : <Mic size={16} />}
+      {isListening ? <MicOff size={15} /> : <Mic size={15} />}
     </button>
   );
 }

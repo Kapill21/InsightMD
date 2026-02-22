@@ -16,6 +16,7 @@ import {
   Home,
   Loader2,
   LogOut,
+  Menu,
   MessageSquarePlus,
   Moon,
   Send,
@@ -24,6 +25,7 @@ import {
   Stethoscope,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import {
@@ -176,6 +178,7 @@ export function ChatInterface() {
   const [lastExportedSoapNote, setLastExportedSoapNote] = useState('');
   const [isManualEmrExporting, setIsManualEmrExporting] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   const appendAssistantStatusMessage = useCallback((text: string) => {
@@ -628,15 +631,134 @@ export function ChatInterface() {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      {mounted && !isLoaded && (
-        <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-3"></div>
-            <p className="text-muted-foreground">Loading...</p>
-          </div>
-        </div>
+      {/* Mobile sidebar overlay */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 z-40 lg:hidden backdrop-blur-sm"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
       )}
 
+      {/* Mobile sidebar drawer */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-72 transform transition-transform duration-300 ease-in-out lg:hidden mobile-sidebar ${
+          mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex flex-col h-full premium-sidebar">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg icon-bg-purple flex items-center justify-center">
+                <Home size={16} className="text-purple-400" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold tracking-tight text-sidebar-foreground">InsightMD</p>
+                <p className="text-[10px] text-muted-foreground leading-none mt-0.5">Clinical Assistant</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(false)}
+              className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="px-3 pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                startNewChat();
+                setMobileSidebarOpen(false);
+              }}
+              disabled={isLoading}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-border bg-card hover:bg-accent active:scale-[0.99] transition-all text-left cursor-pointer disabled:opacity-50"
+              title="Start new chat"
+            >
+              <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
+                <MessageSquarePlus size={14} className="text-purple-400" />
+              </div>
+              <span className="text-sm font-medium text-sidebar-foreground">New Chat</span>
+            </button>
+          </div>
+
+          <div className="px-3 py-4">
+            <div className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-primary/10 border-l-2 border-primary">
+              <Activity size={15} className="text-primary" />
+              <span className="text-sm font-medium text-sidebar-foreground">Symptom Triage</span>
+            </div>
+          </div>
+
+          <div className="sidebar-glow-separator" />
+          
+          <div className="px-3 pb-3 pt-3 flex-1 min-h-0 overflow-hidden">
+            <div className="flex items-center gap-1.5 px-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <Clock3 size={12} />
+              <span>Recent Chats</span>
+            </div>
+            <div className="space-y-1.5 h-full overflow-y-auto pr-1 pb-16">
+              {sortedSessions.slice(0, 20).map((session) => {
+                const isActive = activeChatId === session.id;
+                return (
+                  <div
+                    key={session.id}
+                    className={isActive ? 'chat-session-active' : 'chat-session'}
+                  >
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => {
+                        switchToChat(session.id);
+                        setMobileSidebarOpen(false);
+                      }}
+                      className="w-full text-left px-3 pt-2.5 pb-1"
+                      title={session.title}
+                    >
+                      <p className="text-sm font-medium truncate">{session.title}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {new Date(session.updatedAt).toLocaleString([], {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </button>
+
+                    <div className="px-3 pb-2.5 pt-1 flex justify-end">
+                      {sortedSessions.length > 1 && (
+                        <button
+                          type="button"
+                          disabled={isLoading}
+                          onClick={() => deleteChat(session.id)}
+                          className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded border border-border text-muted-foreground hover:border-red-500/40 hover:text-red-400 transition-colors disabled:opacity-50"
+                          title="Delete chat"
+                        >
+                          <Trash2 size={12} />
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {sortedSessions.length === 0 && (
+                <p className="text-[11px] text-muted-foreground px-2 py-1">No saved chats yet</p>
+              )}
+            </div>
+          </div>
+
+          <div className="px-4 py-3 border-t border-border mt-auto">
+            <p className="text-[10px] text-muted-foreground leading-relaxed">
+              For clinical decision support only. Not a substitute for physician judgment.
+            </p>
+          </div>
+        </div>
+      </aside>
+
+      {/* Desktop sidebar */}
       <aside className="hidden lg:flex flex-col w-72 shrink-0 premium-sidebar">
         <button
           type="button"
@@ -739,18 +861,29 @@ export function ChatInterface() {
       </aside>
 
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-        <header className="premium-header">
-          <div className="flex items-center gap-3">
+        <header className="premium-header mobile-header">
+          <div className="flex items-center gap-2">
+            {/* Mobile hamburger menu */}
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="flex lg:hidden items-center justify-center w-8 h-8 rounded-lg border border-border bg-card hover:bg-accent transition-colors"
+              title="Open menu"
+            >
+              <Menu size={16} className="text-foreground" />
+            </button>
+            
+            {/* Mobile logo - icon only */}
             <button
               type="button"
               onClick={startNewChat}
-              className="flex lg:hidden items-center gap-2 rounded-lg px-2.5 py-1.5 border border-border bg-card hover:bg-accent transition-colors"
+              className="flex lg:hidden items-center gap-1.5 rounded-lg px-1.5 py-1 hover:bg-accent transition-colors"
               title="New chat"
             >
               <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
                 <Home size={14} className="text-purple-400" />
               </div>
-              <span className="text-sm font-semibold text-foreground">InsightMD</span>
+              <span className="text-sm font-semibold text-foreground hidden sm:inline">InsightMD</span>
             </button>
 
             <div className="hidden lg:flex items-center gap-2 text-sm text-muted-foreground">
@@ -760,13 +893,13 @@ export function ChatInterface() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             {lastSoapText && (
               <button
                 type="button"
                 onClick={handleManualEmrExport}
                 disabled={isManualEmrExporting}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors disabled:opacity-50"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors disabled:opacity-50"
                 title="Export latest SOAP to EMR"
               >
                 {isManualEmrExporting ? (
@@ -868,50 +1001,62 @@ export function ChatInterface() {
 
         {messages.length === 0 ? (
           <div className="flex-1 min-h-0 flex flex-col justify-center overflow-y-auto">
-            <div className="max-w-2xl w-full mx-auto px-6 py-6 space-y-5">
+            <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5 sm:space-y-6">
+              {/* Hero - simplified on mobile */}
               <div className="text-center space-y-3">
-                <div className="flex items-center justify-center gap-3">
-                  <div className="w-10 h-10 rounded-xl icon-bg-purple flex items-center justify-center">
+                <div className="flex items-center justify-center gap-2.5">
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl icon-bg-purple flex items-center justify-center">
                     <Stethoscope size={18} className="text-purple-400" />
                   </div>
-                  <h1 className="heading-xl">Clinical Symptom Triage</h1>
+                  <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-foreground">Clinical Triage</h1>
                 </div>
-                <p className="text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
-                  Describe your patient&apos;s presentation, attach clinical images, or ask about
-                  medications. Receive differential diagnoses, triage guidance, and drug interaction
-                  checks.
+                <p className="hidden sm:block text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
+                  Describe symptoms, attach images, or ask about medications for differential diagnoses and triage guidance.
                 </p>
               </div>
 
+              {/* Sample cases divider */}
               <div className="relative">
                 <div className="absolute inset-0 flex items-center">
                   <div className="w-full border-t border-border" />
                 </div>
                 <div className="relative flex justify-center">
-                  <span className="caps-label bg-background px-3 rounded">
-                    Sample cases
+                  <span className="caps-label bg-background px-3 rounded text-[10px]">
+                    Try an example
                   </span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                {suggestions.map(({ icon: Icon, label, text }: Suggestion) => (
+              {/* Sample cases - 2 on mobile, 4 on larger screens */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {suggestions.map(({ icon: Icon, label, text }: Suggestion, index: number) => (
                   <button
                     key={label}
                     onClick={() => handleSend(text)}
-                    className="flex items-start gap-3 p-3 rounded-xl bg-card border border-border hover:border-primary/40 hover:bg-accent/50 text-left transition-all group shadow-sm"
+                    className={`flex items-center gap-3 p-3 rounded-xl bg-card border border-border hover:border-primary/40 hover:bg-accent/50 text-left transition-all group active:scale-[0.98] ${index >= 2 ? 'hidden sm:flex' : ''}`}
                   >
-                    <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 mt-0.5 group-hover:bg-primary/20 transition-colors">
+                    <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors">
                       <Icon size={15} className="text-primary" />
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-primary mb-0.5 uppercase tracking-wide">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-primary uppercase tracking-wide">
                         {label}
                       </p>
-                      <p className="text-sm text-foreground/80 leading-snug line-clamp-2">{text}</p>
+                      <p className="text-xs text-foreground/70 leading-snug line-clamp-1 mt-0.5">{text}</p>
                     </div>
                   </button>
                 ))}
+              </div>
+
+              {/* Show all on mobile link */}
+              <div className="sm:hidden text-center">
+                <button
+                  type="button"
+                  onClick={() => setSuggestions(pickRandom(SUGGESTION_POOL, 4))}
+                  className="text-xs text-primary hover:underline"
+                >
+                  Show more examples
+                </button>
               </div>
             </div>
           </div>

@@ -472,8 +472,8 @@
 }
 
 .input-icon {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--card);
@@ -569,4 +569,46 @@
   border-left: 3px solid var(--primary);
   border-color: var(--primary);
   color: var(--sidebar-foreground);
+}
+
+/* ─── Mobile Sidebar ──────────────────────────────────────────────────────── */
+.mobile-sidebar {
+  background: var(--background);
+  box-shadow: 4px 0 25px rgba(0, 0, 0, 0.3);
+}
+
+.dark .mobile-sidebar {
+  background: #0B0D14;
+  box-shadow: 4px 0 40px rgba(0, 0, 0, 0.6);
+}
+
+/* ─── Mobile-specific optimizations ───────────────────────────────────────── */
+@media (max-width: 640px) {
+  .premium-input-container {
+    margin: 0 12px 12px 12px;
+    padding: 10px 12px;
+    border-radius: 14px;
+  }
+
+  .premium-input {
+    min-height: 36px;
+    font-size: 15px;
+    padding: 8px 12px;
+    border-radius: 10px;
+  }
+
+  .mobile-header {
+    padding: 8px 12px;
+  }
+
+  .premium-header::before {
+    display: none;
+  }
+}
+
+/* ─── Safe area for mobile devices ────────────────────────────────────────── */
+@supports (padding-bottom: env(safe-area-inset-bottom)) {
+  .premium-input-container {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
 }

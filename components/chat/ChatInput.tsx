@@ -15,6 +15,7 @@ interface ChatInputProps {
 
 export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
   const [input, setInput] = useState('');
+  const [interimText, setInterimText] = useState('');
   const [files, setFiles] = useState<FileList | undefined>();
   const [error, setError] = useState<string>('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -22,7 +23,11 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
   const { isListening, isSupported, startListening, stopListening } = useVoiceInput({
     onResult: (transcript) => {
       setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      setInterimText(''); // Clear interim when we get final result
       setError('');
+    },
+    onInterim: (transcript) => {
+      setInterimText(transcript);
     },
     onError: (err) => setError(err),
   });
@@ -79,28 +84,35 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
 
       {/* Error */}
       {error && (
-        <div className="flex items-center gap-1.5 text-xs text-destructive bg-destructive/8 border border-destructive/20 rounded-md px-3 py-1.5 mb-2">
-          <ShieldAlert size={12} />
-          {error}
+        <div className="flex items-center gap-1.5 text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-3 py-1.5 mb-2">
+          <ShieldAlert size={12} className="shrink-0" />
+          <span className="truncate">{error}</span>
         </div>
       )}
 
       {/* Listening indicator */}
       {isListening && (
-        <div className="flex items-center gap-2 text-xs text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-1.5 mb-2 font-medium">
-          <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse inline-block" />
-          Listening — speak your symptoms clearly…
+        <div className="flex items-center gap-2 text-xs text-red-600 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg px-3 py-1.5 mb-2 font-medium">
+          <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse inline-block shrink-0" />
+          {interimText ? (
+            <span className="italic text-red-500/80 truncate">{interimText}</span>
+          ) : (
+            <>
+              <span className="hidden sm:inline">Listening — speak clearly…</span>
+              <span className="sm:hidden">Listening…</span>
+            </>
+          )}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex items-center gap-3">
+      <form onSubmit={handleSubmit} className="flex items-center gap-2">
         {/* Main textarea */}
         <div className="flex-1 relative">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Describe symptoms, ask about medications, or attach documents/images…"
+            placeholder="Describe symptoms..."
             rows={1}
             disabled={isLoading}
             className={cn(
@@ -125,17 +137,20 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={isLoading}
-          title="Attach image or document (max 10 MB each)"
+          title="Attach"
           className="input-icon"
         >
-          <Paperclip size={16} />
+          <Paperclip size={15} />
         </button>
 
         {/* Voice input button */}
         <VoiceButton
           isListening={isListening}
           onStart={startListening}
-          onStop={stopListening}
+          onStop={() => {
+            stopListening();
+            setInterimText('');
+          }}
           disabled={isLoading}
         />
 
@@ -144,10 +159,10 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
           <button
             type="button"
             onClick={onStop}
-            title="Stop response"
-            className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-all bg-red-600 text-white hover:bg-red-500 shadow-sm shadow-red-500/25"
+            title="Stop"
+            className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-all bg-red-600 text-white hover:bg-red-500"
           >
-            <Square size={14} fill="currentColor" />
+            <Square size={13} fill="currentColor" />
           </button>
         ) : (
           <button
@@ -155,20 +170,19 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
             disabled={!canSend}
             title="Send"
             className={cn(
-              'w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-all',
+              'w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-all',
               canSend
-                ? 'bg-purple-600 text-white hover:bg-purple-500 shadow-sm shadow-purple-500/25'
+                ? 'bg-purple-600 text-white hover:bg-purple-500'
                 : 'bg-muted text-muted-foreground cursor-not-allowed',
             )}
           >
-            <Send size={16} />
+            <Send size={15} />
           </button>
         )}
       </form>
 
-      <p className="text-[10px] text-muted-foreground mt-2 px-0.5">
+      <p className="hidden sm:block text-[10px] text-muted-foreground mt-2 leading-tight">
         For clinical decision support only. Not a substitute for licensed physician judgment.
-        Always verify information independently.
       </p>
     </div>
   );
