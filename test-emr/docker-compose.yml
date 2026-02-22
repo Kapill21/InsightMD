@@ -1,0 +1,8 @@
+version: '3.9'
+services:
+  hapi-fhir:
+    image: hapiproject/hapi:latest
+    container_name: insightmd-hapi-fhir
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
