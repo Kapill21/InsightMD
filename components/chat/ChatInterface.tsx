@@ -34,72 +34,37 @@ interface StoredChatSession {
   messages: UIMessage[];
 }
 
-const ALL_SUGGESTIONS = [
-  {
-    icon: Activity,
-    label: 'Symptom onset',
-    text: 'I have a severe headache that started suddenly about 2 hours ago',
-  },
-  {
-    icon: FlaskConical,
-    label: 'Drug interaction',
-    text: 'Can I take ibuprofen with lisinopril and metformin?',
-  },
-  {
-    icon: Stethoscope,
-    label: 'Ongoing illness',
-    text: 'My throat has been sore for 3 days with a fever of 101°F',
-  },
-  {
-    icon: ShieldCheck,
-    label: 'Image analysis',
-    text: "I have a rash on my forearm — I'll attach a photo",
-  },
-  {
-    icon: FileText,
-    label: 'Dictate EMR',
-    text: 'Patient is a 52-year-old male presenting with chest tightness and shortness of breath for 2 days. BP 145/92, HR 88, O2 sat 96%. History of hypertension and type 2 diabetes on lisinopril 10mg and metformin 500mg. Please generate a SOAP note.',
-  },
-  {
-    icon: Activity,
-    label: 'Chest pain',
-    text: 'I have been having sharp chest pain on the left side for the past hour, worse when I breathe in',
-  },
-  {
-    icon: FlaskConical,
-    label: 'Medication check',
-    text: 'Is it safe to take warfarin with aspirin and omeprazole?',
-  },
-  {
-    icon: Stethoscope,
-    label: 'Pediatric fever',
-    text: 'My 4-year-old has had a fever of 103°F for 2 days with no other symptoms',
-  },
-  {
-    icon: ShieldCheck,
-    label: 'Wound assessment',
-    text: "I cut my hand on glass yesterday and the wound looks red and swollen today — I'll send a photo",
-  },
-  {
-    icon: FileText,
-    label: 'Discharge summary',
-    text: 'Please structure this discharge note: 68F admitted with acute exacerbation of COPD, treated with nebulizers and steroids, discharged on prednisone taper and increased Spiriva.',
-  },
-  {
-    icon: Activity,
-    label: 'Abdominal pain',
-    text: 'I have pain in my lower right abdomen that started last night — 7/10 severity, no fever yet',
-  },
-  {
-    icon: Stethoscope,
-    label: 'Chronic condition',
-    text: 'I have type 2 diabetes and my blood sugar has been running 250–300 despite taking metformin. What should I do?',
-  },
+interface Suggestion {
+  icon: React.ElementType;
+  label: string;
+  text: string;
+}
+
+const SUGGESTION_POOL: Suggestion[] = [
+  { icon: Activity,     label: 'Symptom onset',      text: 'I have a severe headache that started suddenly about 2 hours ago' },
+  { icon: FlaskConical, label: 'Drug interaction',    text: 'Can I take ibuprofen with lisinopril and metformin?' },
+  { icon: Stethoscope,  label: 'Ongoing illness',     text: 'My throat has been sore for 3 days with a fever of 101°F' },
+  { icon: ShieldCheck,  label: 'Image analysis',      text: "I have a rash on my forearm — I'll attach a photo" },
+  { icon: Activity,     label: 'Chest pain',          text: 'I have been having sharp chest pain on the left side for the past hour, worse when I breathe in' },
+  { icon: FlaskConical, label: 'Medication check',    text: 'Is it safe to take warfarin with aspirin and omeprazole?' },
+  { icon: Stethoscope,  label: 'Pediatric fever',     text: 'My 4-year-old has had a fever of 103°F for 2 days with no other symptoms' },
+  { icon: ShieldCheck,  label: 'Wound assessment',    text: "I cut my hand on glass yesterday and the wound looks red and swollen today — I'll send a photo" },
+  { icon: FileText,     label: 'Discharge summary',   text: 'Please structure this discharge note: 68F admitted with acute exacerbation of COPD, treated with nebulizers and steroids, discharged on prednisone taper and increased Spiriva.' },
+  { icon: Activity,     label: 'Abdominal pain',      text: 'I have pain in my lower right abdomen that started last night — 7/10 severity, no fever yet' },
+  { icon: Stethoscope,  label: 'Chronic condition',   text: 'I have type 2 diabetes and my blood sugar has been running 250–300 despite taking metformin. What should I do?' },
+  { icon: FlaskConical, label: 'Antibiotic query',    text: 'What is the first-line antibiotic for a community-acquired pneumonia in an otherwise healthy adult?' },
+  { icon: Activity,     label: 'Dizziness',           text: 'I have been feeling dizzy and lightheaded when I stand up, especially in the morning' },
+  { icon: Stethoscope,  label: 'Back pain',           text: 'I have had lower back pain for a week after lifting something heavy — no leg numbness or weakness' },
+  { icon: ShieldCheck,  label: 'Allergic reaction',   text: 'I took amoxicillin and developed hives within an hour — is this a penicillin allergy?' },
+  { icon: FileText,     label: 'SOAP note',           text: 'Patient is a 52-year-old male presenting with chest tightness and shortness of breath for 2 days. BP 145/92, HR 88, O2 sat 96%. History of HTN and T2DM. Please generate a SOAP note.' },
+  { icon: Activity,     label: 'Shortness of breath', text: 'I have been short of breath climbing stairs for the past week, no chest pain or fever' },
+  { icon: FlaskConical, label: 'Statin side effects', text: 'I started atorvastatin 3 weeks ago and now have muscle aches in my thighs — should I stop?' },
+  { icon: Stethoscope,  label: 'UTI symptoms',        text: 'I have burning when I urinate and need to go very frequently — started yesterday' },
+  { icon: Activity,     label: 'Pediatric rash',      text: 'My 7-year-old has a red bumpy rash on both cheeks and a mild fever — started this morning' },
 ];
 
-function pickRandom<T>(arr: T[], count: number): T[] {
-  const shuffled = [...arr].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, count);
+function pickRandom(arr: Suggestion[], count: number): Suggestion[] {
+  return [...arr].sort(() => Math.random() - 0.5).slice(0, count);
 }
 
 export function ChatInterface() {
@@ -110,7 +75,7 @@ export function ChatInterface() {
   const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
   const [sessions, setSessions] = useState<StoredChatSession[]>([]);
   const isLoading = status === 'streaming' || status === 'submitted';
-  const [suggestions, setSuggestions] = useState<typeof ALL_SUGGESTIONS>([]);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>(() => pickRandom(SUGGESTION_POOL, 4));
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
@@ -120,7 +85,7 @@ export function ChatInterface() {
 
   useEffect(() => {
     if (messages.length === 0) {
-      setSuggestions(pickRandom(ALL_SUGGESTIONS, 4));
+      setSuggestions(pickRandom(SUGGESTION_POOL, 4));
     }
   }, [messages.length]);
 
@@ -561,7 +526,7 @@ export function ChatInterface() {
                 <p className="text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
                   Describe your patient&apos;s presentation, attach clinical images, or ask about
                   medications. Receive differential diagnoses, triage guidance, and drug interaction
-                  checks powered by Featherless.
+                  checks.
                 </p>
               </div>
 
@@ -577,7 +542,7 @@ export function ChatInterface() {
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
-                {suggestions.map(({ icon: Icon, label, text }: typeof ALL_SUGGESTIONS[number]) => (
+                {suggestions.map(({ icon: Icon, label, text }: Suggestion) => (
                   <button
                     key={label}
                     onClick={() => handleSend(text)}
