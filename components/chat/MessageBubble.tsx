@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { ExternalLink, FileText, Stethoscope, User } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { useUser } from '@clerk/nextjs';
 
 interface MessageBubbleProps {
   message: UIMessage;
@@ -73,6 +74,8 @@ function sanitizeAssistantText(text: string): string {
 
 export function MessageBubble({ message }: MessageBubbleProps) {
   const isUser = message.role === 'user';
+  const { user } = useUser();
+  const userLabel = user?.username ?? 'Patient / Clinician';
 
   const textParts = message.parts.filter((p) => p.type === 'text');
   const fileParts = message.parts.filter((p) => p.type === 'file');
@@ -120,7 +123,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             isUser ? 'text-right text-muted-foreground' : 'text-muted-foreground',
           )}
         >
-          {isUser ? 'Patient / Clinician' : 'InsightMD'}
+          {isUser ? userLabel : 'InsightMD'}
         </p>
 
         {fileParts.map((part, i) => {

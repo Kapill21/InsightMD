@@ -1,4 +1,4 @@
-import { supabase } from './client';
+import { createSupabaseBrowserClient } from './client';
 import { UIMessage } from 'ai';
 
 export interface ChatSession {
@@ -12,7 +12,7 @@ export interface ChatSession {
 
 export async function saveChat(userId: string, chatId: string, title: string, messages: UIMessage[]) {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await createSupabaseBrowserClient()
       .from('chats')
       .upsert(
         {
@@ -40,7 +40,7 @@ export async function saveChat(userId: string, chatId: string, title: string, me
 
 export async function loadChat(userId: string, chatId: string) {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await createSupabaseBrowserClient()
       .from('chats')
       .select('*')
       .eq('id', chatId)
@@ -69,7 +69,7 @@ export async function loadChat(userId: string, chatId: string) {
 
 export async function getUserChats(userId: string) {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await createSupabaseBrowserClient()
       .from('chats')
       .select('id, title, updated_at, created_at')
       .eq('user_id', userId)
@@ -89,7 +89,7 @@ export async function getUserChats(userId: string) {
 
 export async function deleteChat(userId: string, chatId: string) {
   try {
-    const { error } = await supabase
+    const { error } = await createSupabaseBrowserClient()
       .from('chats')
       .delete()
       .eq('id', chatId)

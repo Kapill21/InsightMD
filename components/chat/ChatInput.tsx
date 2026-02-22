@@ -4,15 +4,16 @@ import { useRef, useState } from 'react';
 import { ImagePreview } from './ImagePreview';
 import { VoiceButton } from './VoiceButton';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
-import { Paperclip, Send, ShieldAlert } from 'lucide-react';
+import { Paperclip, Send, ShieldAlert, Square } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface ChatInputProps {
   onSend: (text: string, files?: FileList) => void;
+  onStop: () => void;
   isLoading: boolean;
 }
 
-export function ChatInput({ onSend, isLoading }: ChatInputProps) {
+export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
   const [input, setInput] = useState('');
   const [files, setFiles] = useState<FileList | undefined>();
   const [error, setError] = useState<string>('');
@@ -138,20 +139,31 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
           disabled={isLoading}
         />
 
-        {/* Send button */}
-        <button
-          type="submit"
-          disabled={!canSend}
-          title="Send"
-          className={cn(
-            'w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-all',
-            canSend
-              ? 'bg-purple-600 text-white hover:bg-purple-500 shadow-sm shadow-purple-500/25'
-              : 'bg-muted text-muted-foreground cursor-not-allowed',
-          )}
-        >
-          <Send size={16} />
-        </button>
+        {/* Stop / Send button */}
+        {isLoading ? (
+          <button
+            type="button"
+            onClick={onStop}
+            title="Stop response"
+            className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-all bg-red-600 text-white hover:bg-red-500 shadow-sm shadow-red-500/25"
+          >
+            <Square size={14} fill="currentColor" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!canSend}
+            title="Send"
+            className={cn(
+              'w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-all',
+              canSend
+                ? 'bg-purple-600 text-white hover:bg-purple-500 shadow-sm shadow-purple-500/25'
+                : 'bg-muted text-muted-foreground cursor-not-allowed',
+            )}
+          >
+            <Send size={16} />
+          </button>
+        )}
       </form>
 
       <p className="text-[10px] text-muted-foreground mt-2 px-0.5">
