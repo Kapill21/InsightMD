@@ -2,7 +2,6 @@
 
 import { UIMessage, DynamicToolUIPart } from 'ai';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { MessageBubble } from './MessageBubble';
 import { TriageBadge } from './TriageBadge';
 import { DrugInteractionCard } from './DrugInteractionCard';
@@ -98,14 +97,9 @@ function findToolOutput(message: UIMessage, toolName: string): unknown | undefin
 
 export function MessageList({ messages, isLoading }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
-  const exportedMessageIdsRef = useRef<Set<string>>(new Set());
-  const pendingExportsRef = useRef<Map<string, number>>(new Map());
-  const [exporting, setExporting] = useState<Set<string>>(new Set());
-  
-  // Show thinking indicator when:
-  // - loading and no messages yet, OR
-  // - loading and last message is from the user (waiting for first response token), OR
-  // - loading and last assistant message has no text yet (tools running before first text)
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const prevMessageCountRef = useRef(messages.length);
+
   const lastMessage = messages[messages.length - 1];
   const lastAssistantHasText =
     lastMessage?.role === 'assistant' &&
@@ -114,7 +108,24 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
     isLoading && (!lastAssistantHasText || lastMessage?.role === 'user' || messages.length === 0);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const prevCount = prevMessageCountRef.current;
+    const newCount = messages.length;
+    prevMessageCountRef.current = newCount;
+
+    // User just sent a message — always jump to bottom
+    if (newCount > prevCount && messages[newCount - 1]?.role === 'user') {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+
+    // Read DOM directly — only scroll if already within 150px of bottom
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 150) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [messages, isLoading]);
 
   useEffect(() => {
@@ -176,7 +187,10 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   }, []);
 
   return (
-    <ScrollArea className="flex-1 min-h-0">
+    <div
+      ref={scrollContainerRef}
+      className="flex-1 min-h-0 overflow-y-auto"
+    >
       <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
         {messages.map((message) => {
           const triageOutput = findToolOutput(message, 'set_triage_level') as
@@ -261,6 +275,6 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
 
         <div ref={bottomRef} />
       </div>
-    </ScrollArea>
+    </div>
   );
 }

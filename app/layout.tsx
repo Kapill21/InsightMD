@@ -27,6 +27,13 @@ export const metadata: Metadata = {
   title: "InsightMD – Clinical Decision Assistant",
   description:
     "AI-powered clinical triage assistant. Describe symptoms for differential diagnosis guidance, drug interaction checks, and care-level recommendations.",
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.ico', sizes: 'any' },
+    ],
+    shortcut: '/favicon.ico',
+  },
 };
 
 export default function RootLayout({
