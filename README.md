@@ -1,6 +1,6 @@
 # InsightMD - Clinical Symptom Triage Assistant
 
-A modern clinical decision support tool that provides differential diagnoses, triage guidance, and drug interaction checking powered by AI. Features voice input, medical image analysis, and persistent chat history.
+A modern clinical decision support tool that provides differential diagnoses, triage guidance, and drug interaction checking. Features voice input, medical image analysis, and persistent chat history.
 
 ## Features
 
