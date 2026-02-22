@@ -792,55 +792,58 @@ export function ChatInterface() {
               </button>
             )}
             
-            {user && (
-              <div ref={userMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setUserMenuOpen((o) => !o)}
-                  className="w-8 h-8 rounded-full bg-purple-600 flex items-center justify-center text-white text-xs font-semibold hover:bg-purple-500 transition-colors select-none"
-                  title="Account"
-                >
-                  {(user.emailAddresses?.[0]?.emailAddress?.[0] ?? '?').toUpperCase()}
-                </button>
+            {mounted && isLoaded ? (
+              user ? (
+                <div ref={userMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setUserMenuOpen((o) => !o)}
+                    className="w-8 h-8 rounded-full bg-purple-600 flex items-center justify-center text-white text-xs font-semibold hover:bg-purple-500 transition-colors select-none"
+                    title="Account"
+                  >
+                    {(user.emailAddresses?.[0]?.emailAddress?.[0] ?? '?').toUpperCase()}
+                  </button>
 
-                {userMenuOpen && (
-                  <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-border bg-popover shadow-xl overflow-hidden">
-                    <div className="px-4 py-3 border-b border-border bg-popover">
-                      <p className="text-xs font-medium text-popover-foreground truncate">{user.emailAddresses?.[0]?.emailAddress}</p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">Logged in</p>
-                    </div>
-                    <div className="p-1.5">
-                      <Link
-                        href="/settings/emr"
-                        onClick={() => setUserMenuOpen(false)}
-                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-foreground hover:bg-accent transition-colors"
-                      >
-                        <Settings size={13} />
-                        EMR Settings
-                      </Link>
-                      <SignOutButton redirectUrl="/">
-                        <button
-                          type="button"
-                          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-red-400 hover:bg-red-500/10 transition-colors"
+                  {userMenuOpen && (
+                    <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-border bg-popover shadow-xl overflow-hidden">
+                      <div className="px-4 py-3 border-b border-border bg-popover">
+                        <p className="text-xs font-medium text-popover-foreground truncate">{user.emailAddresses?.[0]?.emailAddress}</p>
+                        <p className="text-[10px] text-muted-foreground mt-0.5">Logged in</p>
+                      </div>
+                      <div className="p-1.5">
+                        <Link
+                          href="/settings/emr"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-foreground hover:bg-accent transition-colors"
                         >
-                          <LogOut size={13} />
-                          Sign out
-                        </button>
-                      </SignOutButton>
+                          <Settings size={13} />
+                          EMR Settings
+                        </Link>
+                        <SignOutButton redirectUrl="/">
+                          <button
+                            type="button"
+                            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-red-400 hover:bg-red-500/10 transition-colors"
+                          >
+                            <LogOut size={13} />
+                            Sign out
+                          </button>
+                        </SignOutButton>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
-            {!user && (
-              <SignInButton mode="modal">
-                <button
-                  type="button"
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-600 text-white hover:bg-purple-500 transition-colors"
-                >
-                  Sign In
-                </button>
-              </SignInButton>
+                  )}
+                </div>
+              ) : (
+                <SignInButton mode="modal">
+                  <button
+                    type="button"
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-600 text-white hover:bg-purple-500 transition-colors"
+                  >
+                    Sign In
+                  </button>
+                </SignInButton>
+              )
+            ) : (
+              <div className="h-8 w-16" aria-hidden="true" />
             )}
           </div>
         </header>
