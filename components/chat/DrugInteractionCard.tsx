@@ -29,7 +29,7 @@ export function DrugInteractionCard({ result, className }: DrugInteractionCardPr
         </div>
         <Badge
           variant="outline"
-          className="text-[10px] border-slate-200 text-slate-500 bg-slate-50 px-1.5 py-0 shrink-0"
+          className="text-[10px] border-border text-muted-foreground bg-muted px-1.5 py-0 shrink-0"
         >
           FDA Data
         </Badge>
