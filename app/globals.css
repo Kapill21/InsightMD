@@ -449,13 +449,14 @@
   width: 100%;
   resize: none;
   min-height: 40px;
-  max-height: 120px;
+  max-height: 200px;
   padding: 10px 14px;
   font-size: 14px;
   line-height: 1.4;
   border-radius: 12px;
   background: var(--card);
   border: 1px solid var(--border);
+  overflow-y: auto;
 }
 
 .premium-input:focus {
