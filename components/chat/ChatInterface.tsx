@@ -1,12 +1,15 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
-import { UIMessage } from 'ai';
+import { DynamicToolUIPart, UIMessage } from 'ai';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
+import { ExportToEmrButton } from './ExportToEmrButton';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Activity, ChevronRight, FlaskConical, Home, Pill, ShieldCheck, Stethoscope } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { TriageAssessment } from '@/types/chat';
 
 const CHAT_CACHE_KEY = 'insightmd.chat.v1';
 
@@ -38,6 +41,114 @@ export function ChatInterface() {
   const hasLoadedCacheRef = useRef(false);
   const lastHandledErrorRef = useRef<string>('');
   const isLoading = status === 'streaming' || status === 'submitted';
+  const [isExporting, setIsExporting] = useState(false);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const getMessageText = (message: UIMessage): string =>
+    message.parts
+      .filter((part) => part.type === 'text')
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('\n')
+      .trim();
+
+  const findLatestTriage = (items: UIMessage[]): TriageAssessment | undefined => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const message = items[i];
+      for (const part of message.parts) {
+        if (part.type !== 'dynamic-tool') continue;
+        const dynamicPart = part as DynamicToolUIPart;
+        if (
+          dynamicPart.toolName === 'set_triage_level' &&
+          dynamicPart.state === 'output-available'
+        ) {
+          return (
+            dynamicPart as Extract<DynamicToolUIPart, { state: 'output-available' }>
+          ).output as TriageAssessment;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const buildExportPayload = (items: UIMessage[]) => {
+    const transcript = items
+      .map((message) => {
+        const text = getMessageText(message);
+        if (!text) return null;
+        const speaker = message.role === 'assistant' ? 'assistant' : 'patient_or_clinician';
+        return `${speaker}: ${text}`;
+      })
+      .filter((line): line is string => Boolean(line))
+      .join('\n\n');
+
+    const latestAssistant = [...items]
+      .reverse()
+      .find((message) => message.role === 'assistant' && getMessageText(message).length > 0);
+    const latestUser = [...items]
+      .reverse()
+      .find((message) => message.role === 'user' && getMessageText(message).length > 0);
+    const triage = findLatestTriage(items);
+
+    const subjective = latestUser ? getMessageText(latestUser) : '';
+    const objective = triage
+      ? `Triage level: ${triage.level}. Timeframe: ${triage.timeframe}. Reasoning: ${triage.reasoning}`
+      : '';
+    const assessment = triage?.primaryConcern ?? (latestAssistant ? getMessageText(latestAssistant) : '');
+    const plan = triage?.timeframe ?? 'Follow clinical judgment and local protocol.';
+
+    const conditions = triage?.primaryConcern ? [triage.primaryConcern] : [];
+    const keyObservations = [
+      triage?.level ? `Triage level: ${triage.level}` : null,
+      triage?.timeframe ? `Recommended timeframe: ${triage.timeframe}` : null,
+      triage?.reasoning ? `Clinical rationale: ${triage.reasoning}` : null,
+    ].filter((value): value is string => Boolean(value));
+
+    return {
+      patientName: null,
+      patientAge: null,
+      transcript,
+      soapNote: {
+        subjective,
+        objective,
+        assessment,
+        plan,
+      },
+      conditions,
+      keyObservations,
+      generatedAt: new Date().toISOString(),
+    };
+  };
+
+  const handleExportToEmr = async () => {
+    if (messages.length === 0 || isExporting) return;
+    setIsExporting(true);
+    setToast(null);
+
+    try {
+      const payload = buildExportPayload(messages);
+      const response = await fetch('/api/emr/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const body = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(body.error || 'Failed to export visit summary to EMR.');
+      }
+
+      setToast({
+        type: 'success',
+        message: 'Visit summary exported to EMR successfully.',
+      });
+    } catch (exportError) {
+      const message =
+        exportError instanceof Error ? exportError.message : 'Failed to export visit summary to EMR.';
+      setToast({ type: 'error', message });
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -110,6 +221,12 @@ export function ChatInterface() {
 
     lastHandledErrorRef.current = error.message;
   }, [error, setMessages]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(null), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -187,6 +304,11 @@ export function ChatInterface() {
           </div>
 
           <div className="flex items-center gap-2">
+            <ExportToEmrButton
+              onClick={handleExportToEmr}
+              isLoading={isExporting}
+              disabled={messages.length === 0 || isLoading}
+            />
             <Badge variant="outline" className="text-[10px] border-green-300 text-green-700 bg-green-50 gap-1 px-2 py-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
               Groq Llama 3.3 70B
@@ -199,6 +321,18 @@ export function ChatInterface() {
         </header>
 
         {/* Body: empty state OR message list */}
+        {toast && (
+          <div className="fixed right-4 top-16 z-50 w-[min(26rem,calc(100vw-2rem))]">
+            <Alert
+              variant={toast.type === 'error' ? 'destructive' : 'default'}
+              className="border shadow-md bg-card"
+            >
+              <AlertTitle>{toast.type === 'success' ? 'EMR Export Complete' : 'EMR Export Failed'}</AlertTitle>
+              <AlertDescription>{toast.message}</AlertDescription>
+            </Alert>
+          </div>
+        )}
+
         {error && (
           <div className="mx-4 mt-4 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             Response failed: {error.message}
