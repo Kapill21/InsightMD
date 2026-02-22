@@ -88,7 +88,8 @@ export async function POST(request: Request) {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json',
-        'Content-Type': file.type || 'application/octet-stream',
+        // Strip codec params (e.g. "audio/webm;codecs=opus") — HF only accepts the base MIME type.
+        'Content-Type': (file.type || 'application/octet-stream').split(';')[0],
       },
       body: audio,
     });

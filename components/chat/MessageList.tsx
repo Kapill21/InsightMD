@@ -107,8 +107,9 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   const lastAssistantHasText =
     lastMessage?.role === 'assistant' &&
     lastMessage.parts.some((p) => p.type === 'text' && (p as { type: 'text'; text: string }).text.trim().length > 0);
-  // Show typing indicator any time the model is loading, regardless of prior messages
-  const shouldShowTypingIndicator = isLoading;
+  // Show the thinking indicator only while loading AND before the model starts streaming text.
+  // Once the streaming bubble appears, hide it — showing both at once creates a double indicator.
+  const shouldShowTypingIndicator = isLoading && !lastAssistantHasText;
 
   useEffect(() => {
     const el = scrollContainerRef.current;
