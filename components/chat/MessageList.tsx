@@ -10,7 +10,8 @@ import { TriageAssessment, DrugInteractionResult, DrugInfo, ClinicalTags } from 
 import { EMREntry } from '@/types/emr';
 import { EMRPanel } from '@/components/emr/EMRPanel';
 import { ClinicalTagsCard } from './ClinicalTagsCard';
-import { Stethoscope } from 'lucide-react';
+import { Stethoscope, Loader2 } from 'lucide-react';
+import { buildExportPayloadFromEntry, hasMeaningfulSoap } from '@/lib/emr/export-payload';
 
 const THINKING_LABELS = [
   'Analyzing symptoms…',
@@ -73,11 +74,23 @@ interface MessageListProps {
 
 function findToolOutput(message: UIMessage, toolName: string): unknown | undefined {
   for (const part of message.parts) {
-    if (part.type === 'dynamic-tool') {
-      const dynamicPart = part as DynamicToolUIPart;
-      if (dynamicPart.toolName === toolName && dynamicPart.state === 'output-available') {
-        return (dynamicPart as Extract<DynamicToolUIPart, { state: 'output-available' }>).output;
-      }
+    const maybeDynamic = part as Partial<DynamicToolUIPart> & { output?: unknown; input?: unknown };
+
+    if (
+      maybeDynamic.type === 'dynamic-tool' &&
+      maybeDynamic.toolName === toolName &&
+      maybeDynamic.state === 'output-available'
+    ) {
+      return (maybeDynamic as Extract<DynamicToolUIPart, { state: 'output-available' }>).output;
+    }
+
+    // Fallback for provider/runtime variants that store tool result with different part typing.
+    if (
+      maybeDynamic.toolName === toolName &&
+      maybeDynamic.output &&
+      (maybeDynamic.state === 'output-available' || maybeDynamic.state === undefined)
+    ) {
+      return maybeDynamic.output;
     }
   }
   return undefined;
@@ -85,6 +98,10 @@ function findToolOutput(message: UIMessage, toolName: string): unknown | undefin
 
 export function MessageList({ messages, isLoading }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const exportedMessageIdsRef = useRef<Set<string>>(new Set());
+  const pendingExportsRef = useRef<Map<string, number>>(new Map());
+  const [exporting, setExporting] = useState<Set<string>>(new Set());
+  
   // Show thinking indicator when:
   // - loading and no messages yet, OR
   // - loading and last message is from the user (waiting for first response token), OR
@@ -99,6 +116,64 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
+
+  useEffect(() => {
+    for (const message of messages) {
+      if (message.role !== 'assistant') continue;
+      if (!message.id) continue;
+      if (exportedMessageIdsRef.current.has(message.id)) continue;
+      if (pendingExportsRef.current.has(message.id)) continue;
+
+      const emrOutput = findToolOutput(message, 'extract_emr') as EMREntry | undefined;
+      if (!emrOutput || !hasMeaningfulSoap(emrOutput)) continue;
+
+      const timer = window.setTimeout(async () => {
+        pendingExportsRef.current.delete(message.id);
+        // Mark as exporting
+        setExporting((prev) => {
+          const next = new Set(prev);
+          next.add(message.id);
+          return next;
+        });
+
+        try {
+          const response = await fetch('/api/emr/export', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(buildExportPayloadFromEntry(emrOutput)),
+          });
+
+          const data = (await response.json()) as { ok?: boolean };
+          if (response.ok && data.ok) {
+            exportedMessageIdsRef.current.add(message.id);
+          }
+        } catch {
+          // Keep manual export path available even when auto export fails.
+        } finally {
+          // Mark as done exporting
+          setExporting((prev) => {
+            const next = new Set(prev);
+            next.delete(message.id);
+            return next;
+          });
+        }
+      }, 1200);
+
+      pendingExportsRef.current.set(message.id, timer);
+    }
+  }, [messages]);
+
+  useEffect(() => {
+    const pendingExports = pendingExportsRef.current;
+    return () => {
+      for (const timeoutId of pendingExports.values()) {
+        window.clearTimeout(timeoutId);
+      }
+      pendingExports.clear();
+    };
+  }, []);
 
   return (
     <ScrollArea className="flex-1 min-h-0">
@@ -146,8 +221,14 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
 
               {/* EMR panel */}
               {emrOutput && (
-                <div className="ml-11">
+                <div className="ml-11 space-y-2">
                   <EMRPanel entry={emrOutput} />
+                  {exporting.has(message.id) && (
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground border border-border rounded-lg px-3 py-2 bg-muted/30">
+                      <Loader2 size={14} className="animate-spin text-primary" />
+                      <span>Sending EMR to your connected system...</span>
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -4,6 +4,7 @@ import { diagnosticTools } from '@/lib/ai/tools';
 import { MEDICAL_SYSTEM_PROMPT } from '@/lib/ai/system-prompt';
 import { getMedicalContext } from '@/lib/ai/medical-rag';
 import { extractDocumentText } from '@/lib/ai/document-extractor';
+import { looksLikeSoapPayload, isSoapGenerationRequest } from '@/lib/emr/detection';
 
 // Allow streaming responses up to 60 seconds on Vercel
 export const maxDuration = 60;
@@ -327,6 +328,8 @@ export async function POST(req: Request) {
     const attachmentHints = getAttachmentAccessHints(normalizedMessages);
     const latestUserQuery = getLatestUserQuery(normalizedMessages);
     const medicalContext = getMedicalContext(latestUserQuery);
+    const enforceEmrExtraction =
+      looksLikeSoapPayload(latestUserQuery) || isSoapGenerationRequest(latestUserQuery);
     const modelMessages = await convertToModelMessages(
       normalizedMessages as unknown as Parameters<typeof convertToModelMessages>[0],
     );
@@ -334,12 +337,16 @@ export async function POST(req: Request) {
     const attachmentGuardrailPrompt = attachmentHints.hasOpaqueDocuments
       ? `\n\n## Attachment Access Note\nOne or more attached files could not be reliably parsed (${attachmentHints.opaqueDocumentNames.join(', ')}).\n- Do not claim to have read/reviewed/summarized those files.\n- If asked to summarize or extract details, clearly state that content is unavailable and request pasted text or OCR output.\n- If extracted text is available in the chat, only summarize that visible extracted text.`
       : '';
+    const emrForcePrompt = enforceEmrExtraction
+      ? `\n\n## Required EMR Tooling\nThe latest user message contains SOAP/EMR-style clinical data or an explicit SOAP generation+export request.\n- Call the \`extract_emr\` tool in this response.\n- Do not ask follow-up questions before calling \`extract_emr\`.\n- Use the user's provided text as tool input.\n- After tool output, provide a concise clinical summary only.`
+      : '';
 
     const result = streamText({
       model: diagnosticModel,
-      system: `${MEDICAL_SYSTEM_PROMPT}\n\n${medicalContext.promptBlock}${attachmentGuardrailPrompt}`,
+      system: `${MEDICAL_SYSTEM_PROMPT}\n\n${medicalContext.promptBlock}${attachmentGuardrailPrompt}${emrForcePrompt}`,
       messages: modelMessages,
       tools: diagnosticTools,
+      toolChoice: enforceEmrExtraction ? { type: 'tool', toolName: 'extract_emr' } : 'auto',
       stopWhen: stepCountIs(5),
       maxRetries: 0,
       temperature: 0.2,

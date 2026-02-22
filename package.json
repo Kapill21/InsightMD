@@ -4,11 +4,16 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:emr": "concurrently -k -n APP,EMR \"next dev\" \"docker compose -f test-emr/docker-compose.yml up\"",
+    "dev:emr:detached": "docker compose -f test-emr/docker-compose.yml up -d && next dev",
+    "emr:down": "docker compose -f test-emr/docker-compose.yml down",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
+    "@supabase/ssr": "^0.5.2",
+    "@supabase/supabase-js": "^2.53.0",
     "@ai-sdk/openai": "^3.0.30",
     "@ai-sdk/react": "^3.0.99",
     "@clerk/nextjs": "^6.38.1",
@@ -32,6 +37,7 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "concurrently": "^9.2.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/pdf-parse": "^1.1.5",

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useChat } from '@ai-sdk/react';
 import { UIMessage } from 'ai';
-import { useUser, SignOutButton, SignInButton } from '@clerk/nextjs';
+import Link from 'next/link';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
 import {
@@ -14,9 +14,11 @@ import {
   FileText,
   FlaskConical,
   Home,
-  LogOut,
+  Loader2,
   MessageSquarePlus,
   Moon,
+  Send,
+  Settings,
   ShieldCheck,
   Stethoscope,
   Sun,
@@ -25,7 +27,15 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useTheme } from 'next-themes';
-import { saveChat, loadChat, getUserChats, deleteChat as deleteSupabaseChat } from '@/lib/supabase/chats';
+import {
+  isSoapChatDisplayRequest,
+  isSoapExportRequest,
+  isSoapGenerationRequest,
+  looksLikeSoapPayload,
+} from '@/lib/emr/detection';
+
+const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
+const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
 
 interface StoredChatSession {
   id: string;
@@ -33,6 +43,29 @@ interface StoredChatSession {
   updatedAt: string;
   messages: UIMessage[];
 }
+
+type EmrExportApiResponse = {
+  ok?: boolean;
+  skipped?: boolean;
+  error?: string;
+  fhirStatus?: number;
+  soapNoteText?: string;
+  responseBody?: {
+    entry?: Array<{
+      response?: {
+        location?: string;
+        lastModified?: string;
+      };
+    }>;
+  };
+};
+
+type ExportSummary = {
+  documentId?: string;
+  encounterId?: string;
+  patientId?: string;
+  timestamp?: string;
+};
 
 const ALL_SUGGESTIONS = [
   {
@@ -102,6 +135,64 @@ function pickRandom<T>(arr: T[], count: number): T[] {
   return shuffled.slice(0, count);
 }
 
+function parseExportSummary(payload: EmrExportApiResponse): ExportSummary {
+  const entries = payload.responseBody?.entry ?? [];
+  const locations = entries
+    .map((entry) => entry.response?.location)
+    .filter((location): location is string => Boolean(location));
+
+  const getIdByType = (resourceType: string): string | undefined => {
+    const match = locations.find((location) => location.startsWith(`${resourceType}/`));
+    if (!match) return undefined;
+    return match.split('/')[1];
+  };
+
+  const timestamp =
+    entries.map((entry) => entry.response?.lastModified).find((value): value is string => Boolean(value)) ??
+    new Date().toISOString();
+
+  return {
+    documentId: getIdByType('DocumentReference'),
+    encounterId: getIdByType('Encounter'),
+    patientId: getIdByType('Patient'),
+    timestamp,
+  };
+}
+
+function buildSuccessSummary(payload: EmrExportApiResponse): string {
+  const summary = parseExportSummary(payload);
+
+  return [
+    'SOAP export completed successfully.',
+    `Upload status: success (FHIR ${payload.fhirStatus ?? 200})`,
+    `EMR document ID: ${summary.documentId ?? 'not returned'}`,
+    `Encounter ID: ${summary.encounterId ?? 'not returned'}`,
+    `Patient ID: ${summary.patientId ?? 'not returned'}`,
+    `Timestamp: ${summary.timestamp ?? new Date().toISOString()}`,
+  ].join('\n');
+}
+
+function buildFailureSummary(payload: EmrExportApiResponse | { error?: string }): string {
+  return [
+    'SOAP export failed.',
+    'Upload status: failure',
+    `Error: ${payload.error ?? 'Unknown export error.'}`,
+    `Timestamp: ${new Date().toISOString()}`,
+  ].join('\n');
+}
+
+function buildSoapDisplayMessage(soapNoteText: string): string {
+  return ['Full SOAP note (as requested):', '', soapNoteText].join('\n');
+}
+
+function buildSoapDisplayFailureMessage(error: string): string {
+  return [
+    'Unable to display the SOAP note in chat.',
+    `Reason: ${error}`,
+    `Timestamp: ${new Date().toISOString()}`,
+  ].join('\n');
+}
+
 export function ChatInterface() {
   const { user, isLoaded } = useUser();
   const { messages, sendMessage, status, error, setMessages } = useChat();
@@ -113,6 +204,20 @@ export function ChatInterface() {
   const [suggestions, setSuggestions] = useState<typeof ALL_SUGGESTIONS>([]);
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
+  const [emrStatus, setEmrStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [lastSoapText, setLastSoapText] = useState('');
+  const [lastExportedSoapNote, setLastExportedSoapNote] = useState('');
+  const [isManualEmrExporting, setIsManualEmrExporting] = useState(false);
+
+  const appendAssistantStatusMessage = useCallback((text: string) => {
+    const statusMessage: UIMessage = {
+      id: `emr-status-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role: 'assistant',
+      parts: [{ type: 'text', text }],
+    };
+
+    setMessages((prev) => [...prev, statusMessage]);
+  }, [setMessages]);
 
   useEffect(() => {
     setSuggestions(pickRandom(ALL_SUGGESTIONS, 4));
@@ -307,8 +412,146 @@ export function ChatInterface() {
       setActiveChatId(newId);
     }
 
+    const triggerAutoExport = (sourceText: string, appendSkippedFailureMessage = false) => {
+      void (async () => {
+        try {
+          const response = await fetch('/api/emr/auto-export', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: sourceText }),
+          });
+          const data = (await response.json()) as EmrExportApiResponse;
+
+          if (response.ok && data.ok) {
+            setEmrStatus({
+              kind: 'success',
+              message: `Auto-exported to EMR (status ${data.fhirStatus ?? 200}).`,
+            });
+            setLastExportedSoapNote(data.soapNoteText ?? sourceText);
+            appendAssistantStatusMessage(buildSuccessSummary(data));
+            return;
+          }
+
+          if (data.skipped) {
+            if (appendSkippedFailureMessage) {
+              appendAssistantStatusMessage(
+                buildFailureSummary({ error: 'SOAP export skipped: no SOAP payload detected.' }),
+              );
+            }
+            return;
+          }
+
+          setEmrStatus({
+            kind: 'error',
+            message: data.error ?? 'Auto-export to EMR failed.',
+          });
+          appendAssistantStatusMessage(buildFailureSummary(data));
+        } catch (error) {
+          const errorText =
+            error instanceof Error ? error.message : 'Auto-export to EMR failed.';
+
+          setEmrStatus({
+            kind: 'error',
+            message: errorText,
+          });
+          appendAssistantStatusMessage(buildFailureSummary({ error: errorText }));
+        }
+      })();
+    };
+
+    // Deterministic path for explicit "send/upload/export SOAP" commands:
+    // skip LLM response and always post concrete export status into chat.
+    if (text && isSoapChatDisplayRequest(text) && (!files || files.length === 0)) {
+      const userMessage: UIMessage = {
+        id: `user-direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+      };
+      setMessages((prev) => [...prev, userMessage]);
+
+      const soapToDisplay = lastExportedSoapNote || (looksLikeSoapPayload(lastSoapText) ? lastSoapText : '');
+      if (!soapToDisplay) {
+        appendAssistantStatusMessage(
+          buildSoapDisplayFailureMessage(
+            'No SOAP note is available in memory yet. Generate or export one first, then ask to display it in chat.',
+          ),
+        );
+        return;
+      }
+
+      appendAssistantStatusMessage(buildSoapDisplayMessage(soapToDisplay));
+      return;
+    }
+
+    // Deterministic path for explicit "send/upload/export SOAP" commands:
+    // skip LLM response and always post concrete export status into chat.
+    if (text && isSoapExportRequest(text) && (!files || files.length === 0)) {
+      const exportSourceText =
+        looksLikeSoapPayload(text) || isSoapGenerationRequest(text) ? text : lastSoapText;
+
+      const userMessage: UIMessage = {
+        id: `user-direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+      };
+      setMessages((prev) => [...prev, userMessage]);
+
+      if (!exportSourceText) {
+        const errorText =
+          'No SOAP note is available to export. Paste a SOAP note or ask me to generate one first.';
+        setEmrStatus({ kind: 'error', message: errorText });
+        appendAssistantStatusMessage(buildFailureSummary({ error: errorText }));
+        return;
+      }
+
+      setLastSoapText(exportSourceText);
+      triggerAutoExport(exportSourceText, true);
+      return;
+    }
+
+    if (text && (looksLikeSoapPayload(text) || isSoapGenerationRequest(text))) {
+      setLastSoapText(text);
+      triggerAutoExport(text);
+    }
+
     sendMessage({ text, files });
   };
+
+  const handleManualEmrExport = useCallback(async () => {
+    if (isManualEmrExporting || !lastSoapText) return;
+
+    setIsManualEmrExporting(true);
+    setEmrStatus(null);
+    try {
+      const response = await fetch('/api/emr/auto-export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: lastSoapText }),
+      });
+      const data = (await response.json()) as EmrExportApiResponse;
+
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error ?? 'Export to EMR failed.');
+      }
+
+      setEmrStatus({
+        kind: 'success',
+        message: `Exported to EMR (status ${data.fhirStatus ?? 200}).`,
+      });
+      setLastExportedSoapNote(data.soapNoteText ?? lastSoapText);
+      appendAssistantStatusMessage(buildSuccessSummary(data));
+    } catch (error) {
+      const errorText = error instanceof Error ? error.message : 'Export to EMR failed.';
+
+      setEmrStatus({
+        kind: 'error',
+        message: errorText,
+      });
+      appendAssistantStatusMessage(buildFailureSummary({ error: errorText }));
+    } finally {
+      setIsManualEmrExporting(false);
+    }
+  }, [appendAssistantStatusMessage, isManualEmrExporting, lastSoapText]);
 
   useEffect(() => {
     if (!error?.message) return;
@@ -480,6 +723,28 @@ export function ChatInterface() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleManualEmrExport}
+              disabled={isManualEmrExporting || !lastSoapText}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors disabled:opacity-50"
+              title={lastSoapText ? 'Export latest SOAP input to EMR' : 'Send SOAP data first'}
+            >
+              {isManualEmrExporting ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Send size={13} />
+              )}
+              Export Last SOAP
+            </button>
+            <Link
+              href="/settings/emr"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors"
+              title="Open EMR settings"
+            >
+              <Settings size={13} />
+              EMR Settings
+            </Link>
             <Badge
               variant="outline"
               className="model-badge"
@@ -542,6 +807,18 @@ export function ChatInterface() {
         {error && (
           <div className="mx-4 mt-4 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             Response failed: {error.message}
+          </div>
+        )}
+
+        {emrStatus && (
+          <div
+            className={`mx-4 mt-4 rounded-lg border px-3 py-2 text-xs ${
+              emrStatus.kind === 'success'
+                ? 'border-green-300 bg-green-50 text-green-700'
+                : 'border-destructive/25 bg-destructive/10 text-destructive'
+            }`}
+          >
+            {emrStatus.message}
           </div>
         )}
 

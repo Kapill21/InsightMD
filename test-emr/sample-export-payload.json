@@ -1,0 +1,52 @@
+{
+  "transcript": "Patient reports chest tightness and mild shortness of breath for two days.",
+  "soapNote": {
+    "subjective": "52-year-old male with chest tightness and dyspnea for 2 days.",
+    "objective": "BP 145/92, HR 88, O2 Sat 96%.",
+    "assessment": "Likely stable angina, hypertension, type 2 diabetes.",
+    "plan": "Order ECG, continue lisinopril and metformin, close follow-up."
+  },
+  "conditions": [
+    {
+      "display": "Stable angina",
+      "code": "I20.8"
+    },
+    {
+      "display": "Essential hypertension",
+      "code": "I10"
+    },
+    {
+      "display": "Type 2 diabetes mellitus without complications",
+      "code": "E11.9"
+    }
+  ],
+  "keyObservations": [
+    {
+      "display": "Blood Pressure",
+      "value": "145/92",
+      "unit": "mmHg"
+    },
+    {
+      "display": "Heart Rate",
+      "value": 88,
+      "unit": "bpm"
+    },
+    {
+      "display": "Oxygen Saturation",
+      "value": 96,
+      "unit": "%"
+    }
+  ],
+  "patient": {
+    "externalId": "MRN-10001",
+    "name": "Test Patient",
+    "gender": "male",
+    "birthDate": "1974-04-12"
+  },
+  "encounter": {
+    "reason": "Chest tightness",
+    "startedAt": "2026-02-22T09:00:00Z",
+    "endedAt": "2026-02-22T09:30:00Z",
+    "classCode": "AMB"
+  }
+}
