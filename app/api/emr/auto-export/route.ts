@@ -81,8 +81,7 @@ export async function POST(request: Request) {
     }
 
     // Fallback extraction path for generation-style requests when JSON mode is unavailable.
-    // Dictation already attempted this above, so skip to avoid a redundant call.
-    if (isGenerationRequest && sourceType !== 'dictation') {
+    if (isGenerationRequest) {
       try {
         const extracted = await extractExportPayload(text);
         const soapNoteText = [

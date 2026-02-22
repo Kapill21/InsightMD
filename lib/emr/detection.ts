@@ -50,7 +50,7 @@ const FIELD_ALIASES = {
 } as const;
 
 const ALL_KNOWN_LABELS = Array.from(
-  new Set(Object.values(FIELD_ALIASES).flat().concat(['patient', 'instructions'])),
+  new Set((Object.values(FIELD_ALIASES).flat() as string[]).concat(['patient', 'instructions'])),
 );
 
 type Observation = {

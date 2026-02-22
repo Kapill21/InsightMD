@@ -2,6 +2,7 @@ import { generateObject, generateText, LanguageModel } from 'ai';
 import { z } from 'zod';
 import { diagnosticModel, fastModel } from './model';
 import { EMREntry, EMRSourceType } from '@/types/emr';
+import { getSoapRequestContext } from '@/lib/emr/detection';
 
 const VitalSignsSchema = z.object({
   bloodPressure: z.string().optional().describe('e.g. "120/80 mmHg"'),
@@ -110,10 +111,7 @@ export async function extractEMREntry(
   sourceType: EMRSourceType = 'mixed',
   model: LanguageModel = diagnosticModel,
 ): Promise<EMREntry> {
-  const { object } = await generateObject({
-    model,
-    schema: EMRSchema,
-    system: `You are a clinical documentation specialist. Extract structured EMR (Electronic Medical Record) data from the provided clinical text into SOAP note format.
+  const systemPrompt = `You are a clinical documentation specialist. Extract structured EMR (Electronic Medical Record) data from the provided clinical text into SOAP note format.
 
 Guidelines:
 - Subjective: Patient-reported symptoms, chief complaint, history, medications, allergies
@@ -130,19 +128,39 @@ Rules:
 - Preserve original values verbatim (e.g., "BP 130/85" -> bloodPressure: "130/85 mmHg")
 - For diagnoses: type='primary' for main diagnosis, 'differential' for alternatives, 'secondary' for comorbidities
 - Set confidence: 'high' if all SOAP sections present, 'medium' if partial, 'low' if minimal clinical info
-- Set extractedAt to current ISO timestamp`,
-    prompt: `Extract the structured EMR entry from this clinical text (source: ${sourceType}):\n\n${text}`,
-    temperature: 0.1,
-  });
+- Set extractedAt to current ISO timestamp`;
 
-  return {
-    ...object,
-    metadata: {
-      ...object.metadata,
-      extractedAt: new Date().toISOString(),
-      sourceType,
-    },
-  } as EMREntry;
+  const userMessage = `${systemPrompt}\n\nExtract the structured EMR entry from this clinical text (source: ${sourceType}):\n\n${text}`;
+
+  try {
+    const { object } = await generateObject({
+      model,
+      schema: EMRSchema,
+      prompt: userMessage,
+      temperature: 0.1,
+    });
+
+    return {
+      ...object,
+      metadata: {
+        ...object.metadata,
+        extractedAt: new Date().toISOString(),
+        sourceType,
+      },
+    } as EMREntry;
+  } catch (error) {
+    if (!includesRoleAlternationError(error)) {
+      throw error;
+    }
+
+    console.warn(
+      '[emr-extractor] generateObject rejected due role alternation. Falling back to heuristic extraction (no AI).',
+    );
+
+    const today = new Date().toISOString().slice(0, 10);
+    const heuristic = buildHeuristicPayload(text, today);
+    return buildEntryFromExportPayload(heuristic, sourceType);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -159,6 +177,201 @@ export type ExtractedExportPayload = {
   conditions: Array<{ display: string; code?: string }>;
   keyObservations: Array<{ display: string; value: string | number; unit?: string }>;
 };
+
+const ROLE_ALTERNATION_ERROR_SNIPPET = 'Conversation roles must alternate user/assistant';
+
+function includesRoleAlternationError(error: unknown): boolean {
+  const stack: unknown[] = [error];
+  const visited = new Set<unknown>();
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current == null) continue;
+
+    if (typeof current === 'string') {
+      if (current.includes(ROLE_ALTERNATION_ERROR_SNIPPET)) {
+        return true;
+      }
+      continue;
+    }
+
+    if (typeof current !== 'object') {
+      continue;
+    }
+
+    if (visited.has(current)) {
+      continue;
+    }
+    visited.add(current);
+
+    if (current instanceof Error) {
+      if (current.message.includes(ROLE_ALTERNATION_ERROR_SNIPPET)) {
+        return true;
+      }
+
+      const withCause = current as Error & { cause?: unknown };
+      stack.push(withCause.cause);
+    }
+
+    const record = current as Record<string, unknown>;
+
+    if (
+      typeof record.message === 'string' &&
+      record.message.includes(ROLE_ALTERNATION_ERROR_SNIPPET)
+    ) {
+      return true;
+    }
+
+    if (
+      typeof record.responseBody === 'string' &&
+      record.responseBody.includes(ROLE_ALTERNATION_ERROR_SNIPPET)
+    ) {
+      return true;
+    }
+
+    stack.push(record.cause);
+    stack.push(record.lastError);
+    stack.push(record.error);
+
+    if (Array.isArray(record.errors)) {
+      stack.push(...record.errors);
+    }
+  }
+
+  return false;
+}
+
+function formatObservationValue(value: string | number, unit?: string): string {
+  const normalizedValue = typeof value === 'number' ? String(value) : value.trim();
+  if (!unit) return normalizedValue;
+  if (normalizedValue.toLowerCase().includes(unit.toLowerCase())) {
+    return normalizedValue;
+  }
+  return `${normalizedValue} ${unit}`;
+}
+
+function extractVitalSignsFromPayload(
+  payload: ExtractedExportPayload,
+): NonNullable<NonNullable<EMREntry['objective']>['vitalSigns']> | undefined {
+  const vitalSigns: NonNullable<NonNullable<EMREntry['objective']>['vitalSigns']> = {};
+
+  for (const observation of payload.keyObservations) {
+    const label = observation.display.trim().toLowerCase();
+    const value = formatObservationValue(observation.value, observation.unit);
+
+    if (label === 'blood pressure' || label === 'bp') {
+      vitalSigns.bloodPressure = value;
+      continue;
+    }
+
+    if (label === 'heart rate' || label === 'hr' || label === 'pulse') {
+      vitalSigns.heartRate = value;
+      continue;
+    }
+
+    if (label === 'temperature' || label === 'temp') {
+      vitalSigns.temperature = value;
+      continue;
+    }
+
+    if (label === 'respiratory rate' || label === 'rr') {
+      vitalSigns.respiratoryRate = value;
+      continue;
+    }
+
+    if (label === 'oxygen saturation' || label === 'spo2' || label === 'o2 sat') {
+      vitalSigns.oxygenSaturation = value;
+      continue;
+    }
+
+    if (label === 'weight') {
+      vitalSigns.weight = value;
+      continue;
+    }
+
+    if (label === 'height') {
+      vitalSigns.height = value;
+      continue;
+    }
+
+    if (label === 'bmi') {
+      vitalSigns.bmi = value;
+      continue;
+    }
+
+    if (label === 'pain scale' || label === 'pain') {
+      vitalSigns.painScale = value;
+      continue;
+    }
+
+    if (label === 'blood glucose' || label === 'glucose') {
+      vitalSigns.bloodGlucose = value;
+    }
+  }
+
+  return Object.keys(vitalSigns).length > 0 ? vitalSigns : undefined;
+}
+
+function buildEntryFromExportPayload(
+  payload: ExtractedExportPayload,
+  sourceType: EMRSourceType,
+): EMREntry {
+  const soapSections = [
+    payload.soapNote.subjective,
+    payload.soapNote.objective,
+    payload.soapNote.assessment,
+    payload.soapNote.plan,
+  ].filter((section) => section.trim().length > 0).length;
+
+  const hasStructuredSignals = payload.conditions.length > 0 || payload.keyObservations.length > 0;
+
+  const confidence: EMREntry['metadata']['confidence'] =
+    soapSections === 4 && hasStructuredSignals
+      ? 'high'
+      : soapSections >= 2 || hasStructuredSignals
+        ? 'medium'
+        : 'low';
+
+  const diagnoses: NonNullable<NonNullable<EMREntry['assessment']>['diagnoses']> =
+    payload.conditions.map((condition, index) => ({
+      name: condition.display,
+      icd10Code: condition.code,
+      type: index === 0 ? 'primary' : 'differential',
+      confidence: soapSections >= 3 ? 'probable' : 'possible',
+    }));
+
+  const vitalSigns = extractVitalSignsFromPayload(payload);
+
+  return {
+    patientInfo: {
+      name: payload.patient.name,
+      gender: payload.patient.gender,
+      dob: payload.patient.birthDate,
+      mrn: payload.patient.externalId,
+    },
+    subjective: {
+      chiefComplaint: payload.encounter.reason,
+      historyOfPresentIllness: payload.soapNote.subjective,
+      symptoms: [],
+    },
+    objective: {
+      vitalSigns,
+      physicalExam: payload.soapNote.objective,
+    },
+    assessment: {
+      diagnoses,
+      clinicalImpression: payload.soapNote.assessment,
+    },
+    plan: {
+      followUp: payload.soapNote.plan,
+    },
+    metadata: {
+      extractedAt: new Date().toISOString(),
+      sourceType,
+      confidence,
+    },
+  };
+}
 
 function asObject(value: unknown): Record<string, unknown> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -414,19 +627,23 @@ function buildHeuristicPayload(text: string, today: string): ExtractedExportPayl
   const compact = text.replace(/\s+/g, ' ').trim();
   const sentences = compact.split(/(?<=[.!?])\s+/).filter(Boolean);
 
+  // Use the same labeled-field extraction as normal chat triage for robust
+  // coverage of fields like "name:", "chief complaint:", "bp:", etc.
+  const context = getSoapRequestContext(text);
+
   const firstLine = text.split(/\r?\n/)[0]?.trim() ?? '';
   const patientName =
+    context.name ??
     (/^[A-Z][a-z]+(?: [A-Z][a-z]+){1,3}$/.test(firstLine) ? firstLine : undefined) ??
-    text.match(/\b(?:patient\s+name|patient|name)\s*[:=]\s*([A-Za-z][A-Za-z\s'\-\.]{2,60}?)(?:\s*[,\n]|\s+(?:age|dob|mrn|gender|\d{1,3}\s*[MFmf]\b))/i)?.[1]?.trim() ??
-    text.match(/\b(?:patient\s+name|patient|name)\s*[:=]\s*([A-Za-z][A-Za-z\s'\-\.]{2,60})\s*$/im)?.[1]?.trim() ??
-    text.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\s+is\s+(?:an?\s+)?\d{1,3}-year-old\b/)?.[1] ??
-    text.match(/\bpatient(?:\s+name)?\s*[:=]\s*([A-Za-z][A-Za-z\s'.-]{2,80})/i)?.[1]?.trim();
-  const patientGender = normalizeGender(
-    text.match(/\b(male|female|other|unknown)\b/i)?.[1] ?? undefined,
-  );
-  const birthDate = normalizeDate(
-    text.match(/\b(?:dob|date of birth|birth date)\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b/i)?.[1],
-  );
+    text.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\s+is\s+(?:an?\s+)?\d{1,3}-year-old\b/)?.[1];
+  const patientGender =
+    context.gender ??
+    normalizeGender(text.match(/\b(male|female|other|unknown)\b/i)?.[1] ?? undefined);
+  const birthDate =
+    context.dob ??
+    normalizeDate(
+      text.match(/\b(?:dob|date of birth|birth date)\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b/i)?.[1],
+    );
   const externalId = asString(text.match(/\bmrn\s*[:=]?\s*([A-Za-z0-9._-]+)/i)?.[1]);
 
   const subjective =
@@ -444,6 +661,7 @@ function buildHeuristicPayload(text: string, today: string): ExtractedExportPayl
     '';
 
   const reason =
+    context.chiefComplaint ??
     text.match(/\bpresented with\s+([^.;\n]+)/i)?.[1]?.trim() ??
     sentences[0]?.slice(0, 120) ??
     undefined;
@@ -511,11 +729,13 @@ export async function extractExportPayload(text: string): Promise<ExtractedExpor
   const today = new Date().toISOString().slice(0, 10);
   const heuristic = buildHeuristicPayload(text, today);
 
-  const { text: raw } = await generateText({
-    model: fastModel,
-    temperature: 0.1,
-    maxOutputTokens: 1200,
-    prompt: `You are a clinical documentation specialist. Extract structured data from the clinical notes below and return ONLY one valid JSON object (no markdown, no prose).
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const { text: raw } = await generateText({
+      model: fastModel,
+      temperature: 0.1,
+      maxOutputTokens: 1200,
+      prompt: `You are a clinical documentation specialist. Extract structured data from the clinical notes below and return ONLY one valid JSON object (no markdown, no prose).
 
 Required JSON format:
 {
@@ -542,9 +762,14 @@ Rules:
 
 Clinical notes:
 ${text}`,
-  });
+    });
 
-  const parsed = parseGeneratedPayload(raw) ?? (await repairGeneratedPayload(raw));
+    parsed = parseGeneratedPayload(raw) ?? (await repairGeneratedPayload(raw));
+  } catch (err) {
+    console.warn('[emr-extractor] generateText failed, using heuristic extraction:', err instanceof Error ? err.message : err);
+    return heuristic;
+  }
+
   if (!parsed) {
     return heuristic;
   }
