@@ -37,161 +37,326 @@ interface SpeechRecognitionCtor {
   new (): ISpeechRecognition;
 }
 
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as Window & {
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+    SpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.webkitSpeechRecognition ?? win.SpeechRecognition ?? null;
+}
+
+function getBrowserInfo(): { name: string; isOpera: boolean; isChrome: boolean; isEdge: boolean; isFirefox: boolean } {
+  const ua = navigator.userAgent;
+  const isOpera = /OPR|Opera/i.test(ua);
+  const isEdge = /Edg/i.test(ua);
+  const isChrome = /Chrome/i.test(ua) && !isOpera && !isEdge;
+  const isFirefox = /Firefox/i.test(ua);
+  
+  let name = 'Unknown';
+  if (isOpera) name = 'Opera';
+  else if (isEdge) name = 'Edge';
+  else if (isChrome) name = 'Chrome';
+  else if (isFirefox) name = 'Firefox';
+  
+  return { name, isOpera, isChrome, isEdge, isFirefox };
+}
+
 // ---------- Options ----------
 interface UseVoiceInputOptions {
   onResult: (transcript: string) => void;
+  /** Called with interim (in-progress) transcripts for real-time feedback */
+  onInterim?: (transcript: string) => void;
   onError?: (error: string) => void;
   language?: string;
-  /** Keep listening after each final result until explicitly stopped */
-  continuous?: boolean;
 }
 
 export function useVoiceInput({
   onResult,
+  onInterim,
   onError,
   language = 'en-US',
-  continuous = true,
 }: UseVoiceInputOptions) {
   const [isListening, setIsListening] = useState(false);
   const [isSupported, setIsSupported] = useState(false);
+  
+  // Use refs to store the latest callbacks to avoid stale closures
+  const onResultRef = useRef(onResult);
+  const onInterimRef = useRef(onInterim);
+  const onErrorRef = useRef(onError);
+  
+  // Update refs when callbacks change
+  useEffect(() => {
+    onResultRef.current = onResult;
+    onInterimRef.current = onInterim;
+    onErrorRef.current = onError;
+  }, [onResult, onInterim, onError]);
+  
   const recognitionRef = useRef<ISpeechRecognition | null>(null);
-  const manualStopRef = useRef(false);
+  const shouldBeListeningRef = useRef(false);
+  const restartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restartAttemptsRef = useRef(0);
+  const maxRestartAttempts = 50; // Allow many restarts before giving up
 
   // Detect browser support after mount
   useEffect(() => {
-    const win = window as Window & {
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-      SpeechRecognition?: SpeechRecognitionCtor;
+    setIsSupported(!!getSpeechRecognitionCtor());
+    
+    // Cleanup on unmount
+    return () => {
+      shouldBeListeningRef.current = false;
+      if (restartTimeoutRef.current) {
+        clearTimeout(restartTimeoutRef.current);
+        restartTimeoutRef.current = null;
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // Ignore
+        }
+        recognitionRef.current = null;
+      }
     };
-    setIsSupported(!!win.webkitSpeechRecognition || !!win.SpeechRecognition);
   }, []);
-  
-  const startListening = useCallback(async () => {
-    const win = window as Window & {
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-      SpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const Ctor = win.webkitSpeechRecognition ?? win.SpeechRecognition;
+
+  const scheduleRestart = useCallback(() => {
+    if (restartTimeoutRef.current) {
+      clearTimeout(restartTimeoutRef.current);
+    }
+    
+    if (!shouldBeListeningRef.current) {
+      return;
+    }
+    
+    if (restartAttemptsRef.current >= maxRestartAttempts) {
+      console.log('[Voice] Max restart attempts reached, stopping');
+      shouldBeListeningRef.current = false;
+      setIsListening(false);
+      onErrorRef.current?.('Voice recognition stopped after too many restarts. Please try again.');
+      return;
+    }
+    
+    restartAttemptsRef.current++;
+    const delay = Math.min(100 + restartAttemptsRef.current * 50, 500);
+    
+    console.log('[Voice] Scheduling restart in', delay, 'ms (attempt', restartAttemptsRef.current, ')');
+    
+    restartTimeoutRef.current = setTimeout(() => {
+      if (shouldBeListeningRef.current) {
+        startRecognitionInstance();
+      }
+    }, delay);
+  }, []);
+
+  const startRecognitionInstance = useCallback(() => {
+    const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      const isFirefox = /firefox/i.test(navigator.userAgent);
-      if (isFirefox) {
-        onError?.(
-          'Firefox has limited support for built-in speech recognition. Please use Chrome or Edge for full voice-to-text support.',
-        );
-      } else {
-        onError?.('Speech recognition is not supported in this browser. Try Chrome or Edge.');
-      }
+      console.log('[Voice] No speech recognition constructor available');
       return;
     }
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      onError?.('Microphone API is unavailable in this browser. Please try Chrome or Edge.');
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      for (const track of stream.getTracks()) {
-        track.stop();
-      }
-    } catch (err) {
-      const name = err instanceof DOMException ? err.name : '';
-      const msg = err instanceof Error ? err.message : '';
-      onError?.(
-        name === 'NotAllowedError' || msg.toLowerCase().includes('notallowed')
-          ? 'Microphone permission denied. Please click the lock icon in your browser bar and allow microphone access.'
-          : 'Unable to access microphone. Please check browser permissions and your connected input device.',
-      );
-      return;
-    }
-
-    // Stop any existing session before starting a new one
+    
+    // Clean up any existing instance
     if (recognitionRef.current) {
-      recognitionRef.current.abort();
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // Ignore
+      }
       recognitionRef.current = null;
     }
-
+    
+    console.log('[Voice] Creating new recognition instance');
+    
     const recognition = new Ctor();
-    recognition.continuous = continuous;
-    recognition.interimResults = false;          // only fire on final results
+    
+    // For Opera, try without continuous mode as it can cause issues
+    const browser = getBrowserInfo();
+    recognition.continuous = !browser.isOpera; // Disable continuous for Opera
+    recognition.interimResults = true;
     recognition.lang = language;
     recognition.maxAlternatives = 1;
+    
+    console.log('[Voice] Recognition config:', {
+      continuous: recognition.continuous,
+      interimResults: recognition.interimResults,
+      lang: recognition.lang
+    });
 
     recognition.onstart = () => {
-      manualStopRef.current = false;
+      console.log('[Voice] ✓ Recognition started successfully');
+      restartAttemptsRef.current = 0; // Reset on successful start
       setIsListening(true);
     };
 
     recognition.onresult = (event: ISpeechRecognitionEvent) => {
-      // Collect all new final results since the last resultIndex
-      let transcript = '';
+      let finalTranscript = '';
+      let interimTranscript = '';
+      
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        if (event.results[i].isFinal) {
-          transcript += event.results[i][0].transcript;
+        const result = event.results[i];
+        const text = result[0].transcript;
+        if (result.isFinal) {
+          finalTranscript += text;
+        } else {
+          interimTranscript += text;
         }
       }
-      if (transcript) {
-        onResult(transcript.trim());
+      
+      console.log('[Voice] Result:', { final: finalTranscript, interim: interimTranscript });
+      
+      if (interimTranscript) {
+        onInterimRef.current?.(interimTranscript);
+      }
+      
+      if (finalTranscript) {
+        onResultRef.current(finalTranscript.trim());
       }
     };
 
     recognition.onerror = (event: ISpeechRecognitionErrorEvent) => {
-      // 'aborted' fires when WE call stop/abort  not a real error
-      if (event.error === 'aborted') return;
+      console.log('[Voice] Error event:', event.error, 'message:', (event as ISpeechRecognitionErrorEvent & { message?: string }).message);
+      
+      // These errors are recoverable - just let onend handle restart
+      if (event.error === 'aborted' || event.error === 'no-speech') {
+        return;
+      }
 
+      // Fatal errors - stop completely
+      shouldBeListeningRef.current = false;
       setIsListening(false);
-      recognitionRef.current = null;
+      
+      if (restartTimeoutRef.current) {
+        clearTimeout(restartTimeoutRef.current);
+        restartTimeoutRef.current = null;
+      }
 
       switch (event.error) {
         case 'not-allowed':
-          onError?.('Microphone access denied. Please allow mic access in your browser settings and reload.');
-          break;
-        case 'no-speech':
-          onError?.('No speech detected. Please try again and speak clearly into your microphone.');
+          onErrorRef.current?.('Microphone access denied. Please allow mic access in your browser settings and reload.');
           break;
         case 'audio-capture':
-          onError?.('No microphone found. Please connect a microphone and try again.');
+          onErrorRef.current?.('No microphone found. Please connect a microphone and try again.');
           break;
         case 'network':
-          onError?.('Network error during speech recognition. Check your internet connection.');
+          onErrorRef.current?.('Network error during speech recognition. Check your internet connection.');
+          break;
+        case 'service-not-allowed':
+          onErrorRef.current?.('Speech recognition service not available. Please try Chrome or Edge browser.');
           break;
         default:
-          onError?.('Speech recognition error: ' + (event.error || 'unknown') + '. Please try again.');
+          onErrorRef.current?.('Speech recognition error: ' + (event.error || 'unknown'));
       }
     };
 
     recognition.onend = () => {
-      // If the user didn't manually stop and continuous is on,
-      // the browser sometimes auto-stops  restart automatically.
-      if (!manualStopRef.current && continuous) {
-        try {
-          recognition.start();
-          return;
-        } catch {
-          // Could not restart  fall through to stop
-        }
-      }
-      setIsListening(false);
+      console.log('[Voice] Recognition ended, shouldBeListening:', shouldBeListeningRef.current);
       recognitionRef.current = null;
+      
+      if (shouldBeListeningRef.current) {
+        scheduleRestart();
+      } else {
+        setIsListening(false);
+      }
     };
 
     recognitionRef.current = recognition;
 
     try {
       recognition.start();
+      console.log('[Voice] start() called successfully');
     } catch (err) {
-      setIsListening(false);
+      console.error('[Voice] Failed to start:', err);
       recognitionRef.current = null;
-      onError?.('Failed to start speech recognition. ' + (err instanceof Error ? err.message : ''));
+      
+      if (shouldBeListeningRef.current) {
+        scheduleRestart();
+      } else {
+        setIsListening(false);
+      }
     }
-  }, [onResult, onError, language, continuous]);
+  }, [language, scheduleRestart]);
+  
+  const startListening = useCallback(async () => {
+    const browser = getBrowserInfo();
+    console.log('[Voice] startListening called, browser:', browser.name);
+    
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      onErrorRef.current?.(
+        browser.isFirefox
+          ? 'Firefox has limited speech recognition support. Please use Chrome or Edge.'
+          : 'Speech recognition is not supported in this browser. Try Chrome or Edge.'
+      );
+      return;
+    }
+
+    // Opera has known issues with Web Speech API - show warning
+    if (browser.isOpera) {
+      console.warn('[Voice] Opera detected - Web Speech API has known issues in Opera.');
+      onErrorRef.current?.('Voice input may not work reliably in Opera. For best results, please use Chrome or Edge.');
+      // Still try to proceed, but user is warned
+    }
+
+    // Check microphone permission first
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        console.log('[Voice] Requesting microphone permission...');
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        console.log('[Voice] ✓ Microphone permission granted, tracks:', stream.getAudioTracks().length);
+        
+        // Log audio track info for debugging
+        const audioTrack = stream.getAudioTracks()[0];
+        if (audioTrack) {
+          console.log('[Voice] Audio track:', audioTrack.label, 'enabled:', audioTrack.enabled, 'muted:', audioTrack.muted);
+        }
+        
+        // Stop all tracks
+        stream.getTracks().forEach(track => track.stop());
+      } catch (err) {
+        console.error('[Voice] Microphone permission error:', err);
+        const name = err instanceof DOMException ? err.name : '';
+        onErrorRef.current?.(
+          name === 'NotAllowedError'
+            ? 'Microphone permission denied. Please allow mic access and try again.'
+            : 'Unable to access microphone. Please check your browser permissions.'
+        );
+        return;
+      }
+    }
+
+    // Set flags
+    shouldBeListeningRef.current = true;
+    restartAttemptsRef.current = 0;
+    
+    // Clear any pending restart
+    if (restartTimeoutRef.current) {
+      clearTimeout(restartTimeoutRef.current);
+      restartTimeoutRef.current = null;
+    }
+    
+    // Start recognition
+    startRecognitionInstance();
+  }, [startRecognitionInstance]);
 
   const stopListening = useCallback(() => {
-    manualStopRef.current = true;
+    console.log('[Voice] stopListening called');
+    shouldBeListeningRef.current = false;
+    
+    if (restartTimeoutRef.current) {
+      clearTimeout(restartTimeoutRef.current);
+      restartTimeoutRef.current = null;
+    }
+    
     if (recognitionRef.current) {
-      recognitionRef.current.stop();
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
       recognitionRef.current = null;
     }
+    
     setIsListening(false);
   }, []);
 
