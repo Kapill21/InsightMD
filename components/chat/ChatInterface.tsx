@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useChat } from '@ai-sdk/react';
 import { UIMessage } from 'ai';
@@ -161,6 +161,29 @@ function buildSoapDisplayFailureMessage(error: string): string {
   ].join('\n');
 }
 
+function getTextFromMessage(message: UIMessage): string {
+  return message.parts
+    .filter((part) => part.type === 'text')
+    .map((part) => (part.type === 'text' ? part.text : ''))
+    .join('\n')
+    .trim();
+}
+
+function hasSoapContextInChat(messages: UIMessage[]): boolean {
+  return messages.some((message) => {
+    const text = getTextFromMessage(message);
+    if (!text) return false;
+
+    return (
+      looksLikeSoapPayload(text) ||
+      isSoapGenerationRequest(text) ||
+      isSoapExportRequest(text) ||
+      isSoapChatDisplayRequest(text) ||
+      /\bsoap(?:\s+note)?\b/i.test(text)
+    );
+  });
+}
+
 export function ChatInterface() {
   const { user, isLoaded } = useUser();
   const { messages, sendMessage, status, error, setMessages, stop } = useChat();
@@ -180,6 +203,7 @@ export function ChatInterface() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const hasSoapContext = useMemo(() => hasSoapContextInChat(messages), [messages]);
 
   const appendAssistantStatusMessage = useCallback((text: string) => {
     const statusMessage: UIMessage = {
@@ -295,6 +319,8 @@ export function ChatInterface() {
     const newId = createSessionId();
     setActiveChatId(newId);
     setMessages([]);
+    setLastSoapText('');
+    setLastExportedSoapNote('');
   };
 
   const switchToChat = async (chatId: string) => {
@@ -308,14 +334,22 @@ export function ChatInterface() {
       if (fullChat) {
         setActiveChatId(chatId);
         setMessages(fullChat.messages);
+        if (!hasSoapContextInChat(fullChat.messages)) {
+          setLastSoapText('');
+          setLastExportedSoapNote('');
+        }
       } else {
         setActiveChatId(chatId);
         setMessages([]);
+        setLastSoapText('');
+        setLastExportedSoapNote('');
       }
     } catch (error) {
       console.error('Error loading chat:', error);
       setActiveChatId(chatId);
       setMessages([]);
+      setLastSoapText('');
+      setLastExportedSoapNote('');
     }
   };
 
@@ -459,9 +493,6 @@ export function ChatInterface() {
   const handleSend = (text: string, files?: FileList) => {
     if (!text && !files) return;
 
-    // provide immediate feedback for any request
-    appendAssistantStatusMessage('⏳ Sending your request to the assistant...');
-
     if (!activeChatId) {
       const newId = createSessionId();
       setActiveChatId(newId);
@@ -515,6 +546,8 @@ export function ChatInterface() {
         return;
       }
 
+      // Show immediate feedback — AI extraction can take 15–30 s.
+      appendAssistantStatusMessage('⏳ Generating SOAP note and exporting to EMR...');
       setLastSoapText(exportSourceText);
       triggerAutoExport(exportSourceText, true);
       return;
@@ -894,13 +927,13 @@ export function ChatInterface() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {lastSoapText && (
+            {hasSoapContext && (
               <button
                 type="button"
                 onClick={handleManualEmrExport}
-                disabled={isManualEmrExporting}
+                disabled={isManualEmrExporting || !lastSoapText}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors disabled:opacity-50"
-                title="Export latest SOAP to EMR"
+                title={lastSoapText ? 'Export latest SOAP to EMR' : 'SOAP context detected; generate or provide a SOAP note to export'}
               >
                 {isManualEmrExporting ? (
                   <Loader2 size={13} className="animate-spin" />

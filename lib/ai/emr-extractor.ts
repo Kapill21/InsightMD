@@ -1,6 +1,6 @@
-import { generateObject } from 'ai';
+import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
-import { diagnosticModel } from './model';
+import { diagnosticModel, fastModel } from './model';
 import { EMREntry, EMRSourceType } from '@/types/emr';
 
 const VitalSignsSchema = z.object({
@@ -141,4 +141,91 @@ Rules:
       sourceType,
     },
   } as EMREntry;
+}
+
+// ---------------------------------------------------------------------------
+// Text-based export payload extraction
+// Uses generateText (widely supported) and parses JSON from the response.
+// Suitable for providers that don't support generateObject / JSON mode.
+// ---------------------------------------------------------------------------
+
+export type ExtractedExportPayload = {
+  soapNote: { subjective: string; objective: string; assessment: string; plan: string };
+  transcript: string;
+  patient: { name?: string; externalId?: string; gender?: string; birthDate?: string };
+  encounter: { reason?: string; startedAt?: string; endedAt?: string; classCode: string };
+  conditions: Array<{ display: string; code?: string }>;
+  keyObservations: Array<{ display: string; value: string | number; unit?: string }>;
+};
+
+export async function extractExportPayload(text: string): Promise<ExtractedExportPayload> {
+  const today = new Date().toISOString().slice(0, 10);
+
+  const { text: raw } = await generateText({
+    model: fastModel,
+    temperature: 0.1,
+    maxTokens: 800,
+    prompt: `You are a clinical documentation specialist. Extract structured data from the clinical notes below and return ONLY a valid JSON object — no markdown, no extra text.
+
+Required JSON format:
+{
+  "patient": { "name": "...", "externalId": "...", "gender": "male|female|other|unknown", "birthDate": "YYYY-MM-DD" },
+  "encounter": { "reason": "...", "startedAt": "YYYY-MM-DD", "endedAt": "YYYY-MM-DD", "classCode": "AMB" },
+  "conditions": [{ "display": "condition name", "code": "ICD-10 code if known" }],
+  "keyObservations": [{ "display": "label", "value": "value", "unit": "unit" }],
+  "soapNote": {
+    "subjective": "chief complaint, HPI, history, medications, allergies",
+    "objective": "vitals, exam findings, labs",
+    "assessment": "diagnoses and clinical impression",
+    "plan": "treatments, medications, follow-up"
+  },
+  "transcript": "brief summary of the encounter"
+}
+
+Rules:
+- Only extract explicitly stated data — do not invent values
+- Use null for missing optional fields, omit required sections only if truly absent
+- birthDate must be YYYY-MM-DD or omitted
+- Conditions: include ICD-10 code when inferable from standard diagnoses
+- keyObservations: include vitals (BP, HR, temp, O2 sat, weight) and any lab values
+
+Clinical notes:
+${text}`,
+  });
+
+  // Extract the JSON block from the model response (handles markdown fences)
+  const jsonMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/) ?? raw.match(/(\{[\s\S]*\})/);
+  const jsonStr = jsonMatch?.[1] ?? raw.trim();
+  const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+
+  const patient = (parsed.patient ?? {}) as Record<string, string>;
+  const encounter = (parsed.encounter ?? {}) as Record<string, string>;
+  const conditions = (parsed.conditions ?? []) as Array<{ display: string; code?: string }>;
+  const keyObservations = (parsed.keyObservations ?? []) as Array<{ display: string; value: string | number; unit?: string }>;
+  const soapNote = (parsed.soapNote ?? {}) as Record<string, string>;
+  const transcript = typeof parsed.transcript === 'string' ? parsed.transcript : text.slice(0, 500);
+
+  return {
+    patient: {
+      name: patient.name || undefined,
+      externalId: patient.externalId || undefined,
+      gender: patient.gender || undefined,
+      birthDate: patient.birthDate || undefined,
+    },
+    encounter: {
+      reason: encounter.reason || undefined,
+      startedAt: encounter.startedAt || today,
+      endedAt: encounter.endedAt || today,
+      classCode: encounter.classCode || 'AMB',
+    },
+    conditions: conditions.filter((c) => c?.display),
+    keyObservations: keyObservations.filter((o) => o?.display && o?.value != null),
+    soapNote: {
+      subjective: soapNote.subjective ?? '',
+      objective: soapNote.objective ?? '',
+      assessment: soapNote.assessment ?? '',
+      plan: soapNote.plan ?? '',
+    },
+    transcript,
+  };
 }
