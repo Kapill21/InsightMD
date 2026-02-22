@@ -11,9 +11,10 @@ interface ChatInputProps {
   onSend: (text: string, files?: FileList) => void;
   onStop: () => void;
   isLoading: boolean;
+  mode: 'triage' | 'speech-to-text';
 }
 
-export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
+export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
   const [input, setInput] = useState('');
   const [interimText, setInterimText] = useState('');
   const [files, setFiles] = useState<FileList | undefined>();
@@ -21,6 +22,10 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
   const [isMobile, setIsMobile] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const isSpeechMode = mode === 'speech-to-text';
+  const allowVoiceInput = isSpeechMode;
+  const allowTextTyping = !isSpeechMode;
+  const allowFileUpload = !isSpeechMode;
 
   // Auto-resize textarea based on content
   const adjustTextareaHeight = () => {
@@ -43,7 +48,7 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
     return () => window.removeEventListener('resize', checkMobile);
   }, []);
 
-  const { isListening, isSupported, startListening, stopListening } = useVoiceInput({
+  const { isListening, startListening, stopListening } = useVoiceInput({
     onResult: (transcript) => {
       setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
       setInterimText(''); // Clear interim when we get final result
@@ -55,12 +60,13 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
     onError: (err) => setError(err),
   });
 
-  const canSend = (input.trim().length > 0 || (files && files.length > 0)) && !isLoading;
+  const canSend =
+    (input.trim().length > 0 || (allowFileUpload && files && files.length > 0)) && !isLoading;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSend) return;
-    onSend(input.trim(), files);
+    onSend(input.trim(), allowFileUpload ? files : undefined);
     setInput('');
     setFiles(undefined);
     setError('');
@@ -136,49 +142,66 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              if (!allowTextTyping) return;
+              setInput(e.target.value);
+            }}
             onKeyDown={handleKeyDown}
-            placeholder={isMobile ? "Describe symptoms..." : "Describe symptoms, conditions, or ask about medications..."}
+            placeholder={
+              isSpeechMode
+                ? isMobile
+                  ? 'Use mic to dictate clinical notes...'
+                  : 'Speech to Text Engine: use the mic to dictate clinician notes or patient interviews...'
+                : isMobile
+                  ? 'Describe symptoms...'
+                  : 'Describe symptoms, conditions, or ask about medications...'
+            }
             rows={1}
             disabled={isLoading}
+            readOnly={!allowTextTyping}
             className={cn(
               'premium-input',
+              !allowTextTyping && 'opacity-90 cursor-not-allowed',
               isListening && 'border-red-500/50 focus:ring-red-500/30',
             )}
           />
         </div>
 
         {/* Hidden file input */}
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*,application/pdf,text/plain,text/markdown,text/csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/rtf,application/vnd.oasis.opendocument.text,application/vnd.oasis.opendocument.spreadsheet,application/vnd.oasis.opendocument.presentation,application/json,text/xml,application/xml,text/html"
-          className="hidden"
-          onChange={handleFileChange}
-          multiple
-        />
+        {allowFileUpload && (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*,application/pdf,text/plain,text/markdown,text/csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/rtf,application/vnd.oasis.opendocument.text,application/vnd.oasis.opendocument.spreadsheet,application/vnd.oasis.opendocument.presentation,application/json,text/xml,application/xml,text/html"
+              className="hidden"
+              onChange={handleFileChange}
+              multiple
+            />
 
-        {/* Attach button */}
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          disabled={isLoading}
-          title="Attach"
-          className="input-icon"
-        >
-          <Paperclip size={15} />
-        </button>
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={isLoading}
+              title="Attach"
+              className="input-icon"
+            >
+              <Paperclip size={15} />
+            </button>
+          </>
+        )}
 
-        {/* Voice input button */}
-        <VoiceButton
-          isListening={isListening}
-          onStart={startListening}
-          onStop={() => {
-            stopListening();
-            setInterimText('');
-          }}
-          disabled={isLoading}
-        />
+        {allowVoiceInput && (
+          <VoiceButton
+            isListening={isListening}
+            onStart={startListening}
+            onStop={() => {
+              stopListening();
+              setInterimText('');
+            }}
+            disabled={isLoading}
+          />
+        )}
 
         {/* Stop / Send button */}
         {isLoading ? (
