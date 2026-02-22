@@ -4,10 +4,10 @@ import { extractEMREntry } from '@/lib/ai/emr-extractor';
 import { buildExportPayloadFromEntry } from '@/lib/emr/export-payload';
 import { sendToConfiguredEmr } from '@/lib/emr/send-export';
 import {
+  buildGeneratedSoapPackage,
   getSoapRequestContext,
   isSoapGenerationRequest,
   looksLikeSoapPayload,
-  toExampleSoapSeed,
 } from '@/lib/emr/detection';
 
 const autoExportSchema = z.object({
@@ -31,38 +31,29 @@ export async function POST(request: Request) {
       );
     }
 
+    // Deterministic generation path: parse provided parameters and map them to
+    // SOAP + FHIR payload fields without relying on model behavior.
     if (isGenerationRequest) {
-      const seed = toExampleSoapSeed(parsed.data.text);
-      const context = getSoapRequestContext(parsed.data.text);
-      const result = await sendToConfiguredEmr({
-        transcript: seed,
-        soapNote: seed,
-        conditions: ['Essential hypertension', 'Tension-type headache'],
-        keyObservations: [
-          { display: 'Blood Pressure', value: '138/86', unit: 'mmHg' },
-          { display: 'Heart Rate', value: 76, unit: 'bpm' },
-          { display: 'Oxygen Saturation', value: 98, unit: '%' },
-        ],
-        patient: {
-          externalId: context.mrn,
-          name: context.name,
-          birthDate: context.dob,
-        },
-        encounter: {
-          reason: 'Primary care follow-up',
-          startedAt: context.visitDate,
-          endedAt: context.visitDate,
-        },
+      const generated = buildGeneratedSoapPackage(parsed.data.text);
+      const generatedResult = await sendToConfiguredEmr({
+        transcript: generated.soapNoteText,
+        soapNote: generated.soapNoteText,
+        conditions: generated.conditions,
+        keyObservations: generated.keyObservations,
+        patient: generated.patient,
+        encounter: generated.encounter,
       });
+
       return NextResponse.json(
         {
-          ...result.body,
-          soapNoteText: seed,
+          ...generatedResult.body,
+          soapNoteText: generated.soapNoteText,
         },
-        { status: result.status },
+        { status: generatedResult.status },
       );
     }
 
+    // Structured SOAP payload path: try full extraction first
     try {
       const entry = await extractEMREntry(parsed.data.text, 'mixed');
       const payload = buildExportPayloadFromEntry(entry);
@@ -84,18 +75,19 @@ export async function POST(request: Request) {
         { status: result.status },
       );
     } catch {
-      // Fallback path: preserve the user's SOAP text even when model extraction fails.
+      // Fallback: preserve the user's SOAP text and basic demographics.
       const context = getSoapRequestContext(parsed.data.text);
       const fallbackResult = await sendToConfiguredEmr({
         transcript: parsed.data.text,
         soapNote: parsed.data.text,
         patient: {
-          externalId: context.mrn,
+          externalId: context.mrn ?? `AUTO-${Date.now()}`,
           name: context.name,
           birthDate: context.dob,
+          gender: context.gender,
         },
         encounter: {
-          reason: context.encounterType ?? 'SOAP export fallback',
+          reason: context.chiefComplaint ?? context.encounterType ?? 'SOAP note',
           startedAt: context.visitDate,
           endedAt: context.visitDate,
         },
