@@ -36,6 +36,7 @@ import {
   hasPatientDataForGeneration,
 } from '@/lib/emr/detection';
 import { saveChat, loadChat, getUserChats, deleteChat as deleteSupabaseChat } from '@/lib/supabase/chats';
+import { compressImages, createFileList } from '@/lib/utils/image-compression';
 
 const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
 const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
@@ -456,7 +457,7 @@ export function ChatInterface() {
     return () => clearTimeout(debounceTimer);
   }, [messages, activeChatId, user?.id]);
 
-  const handleSend = (text: string, files?: FileList) => {
+  const handleSend = async (text: string, files?: FileList) => {
     if (!text && !files) return;
 
     // provide immediate feedback for any request
@@ -467,8 +468,20 @@ export function ChatInterface() {
       setActiveChatId(newId);
     }
 
+    // Compress images before sending to prevent "Request body too large" errors
+    let processedFiles: FileList | undefined = files;
+    if (files && files.length > 0) {
+      try {
+        const compressedFiles = await compressImages(files);
+        processedFiles = createFileList(compressedFiles);
+      } catch (err) {
+        console.error('Image compression failed, using originals:', err);
+        processedFiles = files;
+      }
+    }
+
     // Display full SOAP in chat without exporting.
-    if (text && isSoapChatDisplayRequest(text) && (!files || files.length === 0)) {
+    if (text && isSoapChatDisplayRequest(text) && (!processedFiles || processedFiles.length === 0)) {
       const userMessage: UIMessage = {
         id: `user-direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         role: 'user',
@@ -492,7 +505,7 @@ export function ChatInterface() {
     }
 
     // Deterministic export path for explicit EMR push commands.
-    if (text && isSoapExportRequest(text) && (!files || files.length === 0)) {
+    if (text && isSoapExportRequest(text) && (!processedFiles || processedFiles.length === 0)) {
       const exportSourceText =
         looksLikeSoapPayload(text) ||
         isSoapGenerationRequest(text) ||
@@ -526,7 +539,7 @@ export function ChatInterface() {
       triggerAutoExport(text);
     }
 
-    sendMessage({ text, files });
+    sendMessage({ text, files: processedFiles });
   };
 
   const handleManualEmrExport = useCallback(async () => {

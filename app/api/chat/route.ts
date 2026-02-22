@@ -9,6 +9,15 @@ import { looksLikeSoapPayload, isSoapGenerationRequest } from '@/lib/emr/detecti
 // Allow streaming responses up to 60 seconds on Vercel
 export const maxDuration = 60;
 
+// Increase body size limit for image uploads (4MB limit)
+export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: '4mb',
+    },
+  },
+};
+
 type IncomingPart = {
   type?: string;
   text?: string;
