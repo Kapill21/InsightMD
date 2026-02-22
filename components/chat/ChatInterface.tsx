@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useChat } from '@ai-sdk/react';
 import { UIMessage } from 'ai';
-import { useUser, SignOutButton, SignInButton } from '@clerk/nextjs';
+import Link from 'next/link';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
 import {
@@ -14,9 +14,11 @@ import {
   FileText,
   FlaskConical,
   Home,
-  LogOut,
+  Loader2,
   MessageSquarePlus,
   Moon,
+  Send,
+  Settings,
   ShieldCheck,
   Stethoscope,
   Sun,
@@ -25,7 +27,15 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useTheme } from 'next-themes';
-import { saveChat, loadChat, getUserChats, deleteChat as deleteSupabaseChat } from '@/lib/supabase/chats';
+import {
+  isSoapChatDisplayRequest,
+  isSoapExportRequest,
+  isSoapGenerationRequest,
+  looksLikeSoapPayload,
+} from '@/lib/emr/detection';
+
+const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
+const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
 
 interface StoredChatSession {
   id: string;
@@ -67,6 +77,64 @@ function pickRandom(arr: Suggestion[], count: number): Suggestion[] {
   return [...arr].sort(() => Math.random() - 0.5).slice(0, count);
 }
 
+function parseExportSummary(payload: EmrExportApiResponse): ExportSummary {
+  const entries = payload.responseBody?.entry ?? [];
+  const locations = entries
+    .map((entry) => entry.response?.location)
+    .filter((location): location is string => Boolean(location));
+
+  const getIdByType = (resourceType: string): string | undefined => {
+    const match = locations.find((location) => location.startsWith(`${resourceType}/`));
+    if (!match) return undefined;
+    return match.split('/')[1];
+  };
+
+  const timestamp =
+    entries.map((entry) => entry.response?.lastModified).find((value): value is string => Boolean(value)) ??
+    new Date().toISOString();
+
+  return {
+    documentId: getIdByType('DocumentReference'),
+    encounterId: getIdByType('Encounter'),
+    patientId: getIdByType('Patient'),
+    timestamp,
+  };
+}
+
+function buildSuccessSummary(payload: EmrExportApiResponse): string {
+  const summary = parseExportSummary(payload);
+
+  return [
+    'SOAP export completed successfully.',
+    `Upload status: success (FHIR ${payload.fhirStatus ?? 200})`,
+    `EMR document ID: ${summary.documentId ?? 'not returned'}`,
+    `Encounter ID: ${summary.encounterId ?? 'not returned'}`,
+    `Patient ID: ${summary.patientId ?? 'not returned'}`,
+    `Timestamp: ${summary.timestamp ?? new Date().toISOString()}`,
+  ].join('\n');
+}
+
+function buildFailureSummary(payload: EmrExportApiResponse | { error?: string }): string {
+  return [
+    'SOAP export failed.',
+    'Upload status: failure',
+    `Error: ${payload.error ?? 'Unknown export error.'}`,
+    `Timestamp: ${new Date().toISOString()}`,
+  ].join('\n');
+}
+
+function buildSoapDisplayMessage(soapNoteText: string): string {
+  return ['Full SOAP note (as requested):', '', soapNoteText].join('\n');
+}
+
+function buildSoapDisplayFailureMessage(error: string): string {
+  return [
+    'Unable to display the SOAP note in chat.',
+    `Reason: ${error}`,
+    `Timestamp: ${new Date().toISOString()}`,
+  ].join('\n');
+}
+
 export function ChatInterface() {
   const { user, isLoaded } = useUser();
   const { messages, sendMessage, status, error, setMessages } = useChat();
@@ -78,6 +146,20 @@ export function ChatInterface() {
   const [suggestions, setSuggestions] = useState<Suggestion[]>(() => pickRandom(SUGGESTION_POOL, 4));
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
+  const [emrStatus, setEmrStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [lastSoapText, setLastSoapText] = useState('');
+  const [lastExportedSoapNote, setLastExportedSoapNote] = useState('');
+  const [isManualEmrExporting, setIsManualEmrExporting] = useState(false);
+
+  const appendAssistantStatusMessage = useCallback((text: string) => {
+    const statusMessage: UIMessage = {
+      id: `emr-status-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role: 'assistant',
+      parts: [{ type: 'text', text }],
+    };
+
+    setMessages((prev) => [...prev, statusMessage]);
+  }, [setMessages]);
 
   useEffect(() => {
     setMounted(true);
@@ -277,8 +359,146 @@ export function ChatInterface() {
       setActiveChatId(newId);
     }
 
+    const triggerAutoExport = (sourceText: string, appendSkippedFailureMessage = false) => {
+      void (async () => {
+        try {
+          const response = await fetch('/api/emr/auto-export', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: sourceText }),
+          });
+          const data = (await response.json()) as EmrExportApiResponse;
+
+          if (response.ok && data.ok) {
+            setEmrStatus({
+              kind: 'success',
+              message: `Auto-exported to EMR (status ${data.fhirStatus ?? 200}).`,
+            });
+            setLastExportedSoapNote(data.soapNoteText ?? sourceText);
+            appendAssistantStatusMessage(buildSuccessSummary(data));
+            return;
+          }
+
+          if (data.skipped) {
+            if (appendSkippedFailureMessage) {
+              appendAssistantStatusMessage(
+                buildFailureSummary({ error: 'SOAP export skipped: no SOAP payload detected.' }),
+              );
+            }
+            return;
+          }
+
+          setEmrStatus({
+            kind: 'error',
+            message: data.error ?? 'Auto-export to EMR failed.',
+          });
+          appendAssistantStatusMessage(buildFailureSummary(data));
+        } catch (error) {
+          const errorText =
+            error instanceof Error ? error.message : 'Auto-export to EMR failed.';
+
+          setEmrStatus({
+            kind: 'error',
+            message: errorText,
+          });
+          appendAssistantStatusMessage(buildFailureSummary({ error: errorText }));
+        }
+      })();
+    };
+
+    // Deterministic path for explicit "send/upload/export SOAP" commands:
+    // skip LLM response and always post concrete export status into chat.
+    if (text && isSoapChatDisplayRequest(text) && (!files || files.length === 0)) {
+      const userMessage: UIMessage = {
+        id: `user-direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+      };
+      setMessages((prev) => [...prev, userMessage]);
+
+      const soapToDisplay = lastExportedSoapNote || (looksLikeSoapPayload(lastSoapText) ? lastSoapText : '');
+      if (!soapToDisplay) {
+        appendAssistantStatusMessage(
+          buildSoapDisplayFailureMessage(
+            'No SOAP note is available in memory yet. Generate or export one first, then ask to display it in chat.',
+          ),
+        );
+        return;
+      }
+
+      appendAssistantStatusMessage(buildSoapDisplayMessage(soapToDisplay));
+      return;
+    }
+
+    // Deterministic path for explicit "send/upload/export SOAP" commands:
+    // skip LLM response and always post concrete export status into chat.
+    if (text && isSoapExportRequest(text) && (!files || files.length === 0)) {
+      const exportSourceText =
+        looksLikeSoapPayload(text) || isSoapGenerationRequest(text) ? text : lastSoapText;
+
+      const userMessage: UIMessage = {
+        id: `user-direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+      };
+      setMessages((prev) => [...prev, userMessage]);
+
+      if (!exportSourceText) {
+        const errorText =
+          'No SOAP note is available to export. Paste a SOAP note or ask me to generate one first.';
+        setEmrStatus({ kind: 'error', message: errorText });
+        appendAssistantStatusMessage(buildFailureSummary({ error: errorText }));
+        return;
+      }
+
+      setLastSoapText(exportSourceText);
+      triggerAutoExport(exportSourceText, true);
+      return;
+    }
+
+    if (text && (looksLikeSoapPayload(text) || isSoapGenerationRequest(text))) {
+      setLastSoapText(text);
+      triggerAutoExport(text);
+    }
+
     sendMessage({ text, files });
   };
+
+  const handleManualEmrExport = useCallback(async () => {
+    if (isManualEmrExporting || !lastSoapText) return;
+
+    setIsManualEmrExporting(true);
+    setEmrStatus(null);
+    try {
+      const response = await fetch('/api/emr/auto-export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: lastSoapText }),
+      });
+      const data = (await response.json()) as EmrExportApiResponse;
+
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error ?? 'Export to EMR failed.');
+      }
+
+      setEmrStatus({
+        kind: 'success',
+        message: `Exported to EMR (status ${data.fhirStatus ?? 200}).`,
+      });
+      setLastExportedSoapNote(data.soapNoteText ?? lastSoapText);
+      appendAssistantStatusMessage(buildSuccessSummary(data));
+    } catch (error) {
+      const errorText = error instanceof Error ? error.message : 'Export to EMR failed.';
+
+      setEmrStatus({
+        kind: 'error',
+        message: errorText,
+      });
+      appendAssistantStatusMessage(buildFailureSummary({ error: errorText }));
+    } finally {
+      setIsManualEmrExporting(false);
+    }
+  }, [appendAssistantStatusMessage, isManualEmrExporting, lastSoapText]);
 
   useEffect(() => {
     if (!error?.message) return;
@@ -315,7 +535,7 @@ export function ChatInterface() {
 
   if (!isLoaded) {
     return (
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex items-center justify-center h-screen">
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-3"></div>
           <p className="text-muted-foreground">Loading...</p>
@@ -325,20 +545,20 @@ export function ChatInterface() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
-      <aside className="hidden lg:flex flex-col w-72 shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
+    <div className="flex h-screen overflow-hidden">
+      <aside className="hidden lg:flex flex-col w-72 shrink-0 premium-sidebar">
         <button
           type="button"
           onClick={startNewChat}
-          className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-sidebar-border hover:bg-sidebar-accent/70 active:scale-[0.99] transition-all text-left cursor-pointer"
+          className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-border hover:bg-accent active:scale-[0.99] transition-all text-left cursor-pointer"
           title="Start new chat"
         >
-          <div className="w-8 h-8 rounded-md bg-sidebar-primary/25 ring-1 ring-sidebar-primary/40 flex items-center justify-center shadow-sm">
-            <Home size={16} className="text-sidebar-primary" />
+          <div className="w-8 h-8 rounded-lg icon-bg-purple flex items-center justify-center">
+            <Home size={16} className="text-purple-400" />
           </div>
           <div>
             <p className="text-sm font-semibold tracking-tight text-sidebar-foreground">InsightMD</p>
-            <p className="text-[10px] text-sidebar-foreground/50 leading-none mt-0.5">Clinical Assistant</p>
+            <p className="text-[10px] text-muted-foreground leading-none mt-0.5">Clinical Assistant</p>
           </div>
         </button>
 
@@ -347,24 +567,28 @@ export function ChatInterface() {
             type="button"
             onClick={startNewChat}
             disabled={isLoading}
-            className="w-full flex items-center justify-center gap-1.5 rounded-md bg-sidebar-primary text-sidebar-primary-foreground text-xs font-semibold px-3 py-2 hover:opacity-90 disabled:opacity-50 transition-opacity"
+            className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-border bg-card hover:bg-accent active:scale-[0.99] transition-all text-left cursor-pointer disabled:opacity-50"
+            title="Start new chat"
           >
-            <MessageSquarePlus size={14} />
-            New Chat
+            <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
+              <MessageSquarePlus size={14} className="text-purple-400" />
+            </div>
+            <span className="text-sm font-medium text-sidebar-foreground">New Chat</span>
           </button>
         </div>
 
         <div className="px-3 py-4">
-          <div className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm bg-sidebar-accent text-sidebar-accent-foreground font-medium">
-            <Activity size={15} />
-            Symptom Triage
+          <div className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-primary/10 border-l-2 border-primary">
+            <Activity size={15} className="text-primary" />
+            <span className="text-sm font-medium text-sidebar-foreground">Symptom Triage</span>
           </div>
         </div>
 
-        <div className="px-3 pb-3 border-t border-sidebar-border/70 pt-3 flex-1 min-h-0">
-          <div className="flex items-center gap-1.5 px-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/60">
+        <div className="sidebar-glow-separator" />
+        <div className="px-3 pb-3 pt-3 flex-1 min-h-0">
+          <div className="flex items-center gap-1.5 px-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             <Clock3 size={12} />
-            Recent Chats
+            <span>Recent Chats</span>
           </div>
           <div className="space-y-1.5 h-full overflow-y-auto pr-1 pb-2">
             {sortedSessions.slice(0, 20).map((session) => {
@@ -372,11 +596,7 @@ export function ChatInterface() {
               return (
                 <div
                   key={session.id}
-                  className={`rounded-md border transition-colors ${
-                    isActive
-                      ? 'bg-sidebar-accent text-sidebar-accent-foreground border-sidebar-ring/40'
-                      : 'bg-transparent text-sidebar-foreground/70 border-transparent hover:bg-sidebar-accent/40 hover:text-sidebar-foreground'
-                  }`}
+                  className={isActive ? 'chat-session-active' : 'chat-session'}
                 >
                   <button
                     type="button"
@@ -386,7 +606,7 @@ export function ChatInterface() {
                     title={session.title}
                   >
                     <p className="text-sm font-medium truncate">{session.title}</p>
-                    <p className="text-xs text-sidebar-foreground/50 mt-0.5">
+                    <p className="text-xs text-muted-foreground mt-0.5">
                       {new Date(session.updatedAt).toLocaleString([], {
                         month: 'short',
                         day: 'numeric',
@@ -402,7 +622,7 @@ export function ChatInterface() {
                         type="button"
                         disabled={isLoading}
                         onClick={() => deleteChat(session.id)}
-                        className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded border border-sidebar-border/60 hover:border-destructive/40 hover:text-destructive transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded border border-border text-muted-foreground hover:border-red-500/40 hover:text-red-400 transition-colors disabled:opacity-50"
                         title="Delete chat"
                       >
                         <Trash2 size={12} />
@@ -415,60 +635,82 @@ export function ChatInterface() {
             })}
 
             {sortedSessions.length === 0 && (
-              <p className="text-[11px] text-sidebar-foreground/45 px-2 py-1">No saved chats yet</p>
+              <p className="text-[11px] text-muted-foreground px-2 py-1">No saved chats yet</p>
             )}
           </div>
         </div>
 
-        <div className="px-4 py-3 border-t border-sidebar-border">
-          <p className="text-[10px] text-sidebar-foreground/40 leading-relaxed">
+        <div className="px-4 py-3 border-t border-border">
+          <p className="text-[10px] text-muted-foreground leading-relaxed">
             For clinical decision support only. Not a substitute for physician judgment.
           </p>
         </div>
       </aside>
 
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-        <header className="sticky top-0 z-20 flex items-center justify-between px-5 py-3 bg-card border-b border-border shrink-0 shadow-sm">
+        <header className="premium-header">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={startNewChat}
-              className="flex lg:hidden items-center gap-2 rounded-md px-2.5 py-1.5 border border-border bg-card hover:bg-accent/40 transition-colors"
+              className="flex lg:hidden items-center gap-2 rounded-lg px-2.5 py-1.5 border border-border bg-card hover:bg-accent transition-colors"
               title="New chat"
             >
-              <div className="w-7 h-7 rounded-md bg-primary/15 ring-1 ring-primary/25 flex items-center justify-center">
-                <Home size={14} className="text-primary" />
+              <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
+                <Home size={14} className="text-purple-400" />
               </div>
-              <span className="text-sm font-semibold">InsightMD</span>
+              <span className="text-sm font-semibold text-foreground">InsightMD</span>
             </button>
 
-            <div className="hidden lg:flex items-center gap-1.5 text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">Symptom Triage</span>
-              <ChevronRight size={14} />
+            <div className="hidden lg:flex items-center gap-2 text-sm text-muted-foreground">
+              <span className="text-foreground font-medium">Symptom Triage</span>
+              <ChevronRight size={14} className="text-muted-foreground" />
               <span>New Consultation</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleManualEmrExport}
+              disabled={isManualEmrExporting || !lastSoapText}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors disabled:opacity-50"
+              title={lastSoapText ? 'Export latest SOAP input to EMR' : 'Send SOAP data first'}
+            >
+              {isManualEmrExporting ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Send size={13} />
+              )}
+              Export Last SOAP
+            </button>
+            <Link
+              href="/settings/emr"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors"
+              title="Open EMR settings"
+            >
+              <Settings size={13} />
+              EMR Settings
+            </Link>
             <Badge
               variant="outline"
-              className="text-[10px] border-green-300 text-green-700 bg-green-50 gap-1 px-2 py-0.5"
+              className="model-badge"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
+              <span className="w-1.5 h-1.5 rounded-full bg-teal-400 inline-block" />
               Featherless Gemma 3 27B
             </Badge>
             <Badge
               variant="outline"
-              className="text-[10px] border-blue-300 text-blue-700 bg-blue-50 gap-1 px-2 py-0.5"
+              className="voice-badge"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />
+              <span className="w-1.5 h-1.5 rounded-full bg-purple-400 inline-block" />
               Voice Dictation
             </Badge>
             {mounted && (
               <button
                 type="button"
                 onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
-                className="w-8 h-8 rounded-md border border-border bg-card flex items-center justify-center hover:bg-accent/50 transition-colors"
+                className="w-8 h-8 rounded-lg border border-border bg-card flex items-center justify-center hover:bg-accent transition-colors"
                 title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               >
                 {resolvedTheme === 'dark' ? (
@@ -488,7 +730,7 @@ export function ChatInterface() {
                 <SignOutButton redirectUrl="/">
                   <button
                     type="button"
-                    className="w-8 h-8 rounded-md border border-border bg-card flex items-center justify-center hover:bg-destructive/10 hover:border-destructive/50 transition-colors"
+                    className="w-8 h-8 rounded-lg border border-border bg-card flex items-center justify-center hover:bg-red-500/20 hover:border-red-500/40 transition-colors"
                     title="Sign out"
                   >
                     <LogOut size={14} className="text-muted-foreground" />
@@ -500,7 +742,7 @@ export function ChatInterface() {
               <SignInButton mode="modal">
                 <button
                   type="button"
-                  className="px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-600 text-white hover:bg-purple-500 transition-colors"
                 >
                   Sign In
                 </button>
@@ -515,14 +757,28 @@ export function ChatInterface() {
           </div>
         )}
 
+        {emrStatus && (
+          <div
+            className={`mx-4 mt-4 rounded-lg border px-3 py-2 text-xs ${
+              emrStatus.kind === 'success'
+                ? 'border-green-300 bg-green-50 text-green-700'
+                : 'border-destructive/25 bg-destructive/10 text-destructive'
+            }`}
+          >
+            {emrStatus.message}
+          </div>
+        )}
+
         {messages.length === 0 ? (
           <div className="flex-1 min-h-0 flex flex-col justify-center overflow-y-auto">
             <div className="max-w-2xl w-full mx-auto px-6 py-6 space-y-5">
-              <div className="text-center space-y-2">
-                <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mx-auto">
-                  <Stethoscope size={20} className="text-primary" />
+              <div className="text-center space-y-3">
+                <div className="flex items-center justify-center gap-3">
+                  <div className="w-10 h-10 rounded-xl icon-bg-purple flex items-center justify-center">
+                    <Stethoscope size={18} className="text-purple-400" />
+                  </div>
+                  <h1 className="heading-xl">Clinical Symptom Triage</h1>
                 </div>
-                <h1 className="text-xl font-semibold tracking-tight">Clinical Symptom Triage</h1>
                 <p className="text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
                   Describe your patient&apos;s presentation, attach clinical images, or ask about
                   medications. Receive differential diagnoses, triage guidance, and drug interaction
@@ -535,7 +791,7 @@ export function ChatInterface() {
                   <div className="w-full border-t border-border" />
                 </div>
                 <div className="relative flex justify-center">
-                  <span className="bg-background px-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  <span className="caps-label bg-background px-3 rounded">
                     Sample cases
                   </span>
                 </div>

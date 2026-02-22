@@ -8,12 +8,15 @@ import {
   ChevronRight,
   ClipboardList,
   FileText,
+  Loader2,
   Pill,
   Stethoscope,
+  Upload,
   User,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { buildExportPayloadFromEntry } from '@/lib/emr/export-payload';
 import {
   Diagnosis,
   DiagnosisType,
@@ -276,6 +279,49 @@ function StringList({ items }: { items: string[] }) {
 
 export function EMRPanel({ entry }: EMRPanelProps) {
   const { patientInfo, subjective, objective, assessment, plan, metadata } = entry;
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const handleExport = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    setExportStatus(null);
+
+    try {
+      const response = await fetch('/api/emr/export', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(buildExportPayloadFromEntry(entry)),
+      });
+
+      const data = (await response.json()) as {
+        ok: boolean;
+        error?: string;
+        fhirStatus?: number;
+      };
+
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error ?? 'EMR export failed.');
+      }
+
+      setExportStatus({
+        kind: 'success',
+        message: `Exported to EMR (status ${data.fhirStatus ?? 200}).`,
+      });
+    } catch (error) {
+      setExportStatus({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'EMR export failed.',
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const confidenceDot =
     metadata.confidence === 'high'
@@ -299,6 +345,16 @@ export function EMRPanel({ entry }: EMRPanelProps) {
           )}
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={isExporting}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted/60 transition-colors disabled:opacity-50"
+            title="Export this SOAP note to configured EMR"
+          >
+            {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
+            {isExporting ? 'Exporting...' : 'Export to EMR'}
+          </button>
           <span className="text-xs text-muted-foreground capitalize">{metadata.sourceType}</span>
           <span
             title={`Extraction confidence: ${metadata.confidence}`}
@@ -306,6 +362,18 @@ export function EMRPanel({ entry }: EMRPanelProps) {
           />
         </div>
       </div>
+
+      {exportStatus && (
+        <div
+          className={`mx-4 mt-3 rounded-md border px-3 py-2 text-xs ${
+            exportStatus.kind === 'success'
+              ? 'border-green-300 bg-green-50 text-green-700'
+              : 'border-destructive/30 bg-destructive/10 text-destructive'
+          }`}
+        >
+          {exportStatus.message}
+        </div>
+      )}
 
       <div className="p-4 space-y-3">
         {/* Patient Info */}

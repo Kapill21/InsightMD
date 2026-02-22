@@ -227,7 +227,11 @@ If the user provides clinician dictation, a patient interview transcript, pasted
 - The user asks to "generate an EMR", "create a SOAP note", or "structure these notes"
 - An uploaded document contains clinical encounter data (vitals, symptoms, diagnoses, plan)
 
-After calling \`extract_emr\`, briefly confirm what was extracted. Do not repeat the full data in your text response.
+**After calling \`extract_emr\`:**
+- Briefly confirm what was extracted with a clear user-friendly message like: "✅ EMR entry created — sending to your connected EMR system..."
+- Mention the key extracted elements (patient name/ID, chief complaint, vital findings, diagnosis)
+- Do NOT show or repeat the full extracted data
+- Do NOT display any JSON, code, or tool payloads
 
 ---
 

@@ -9,7 +9,8 @@ import { TriageAssessment, DrugInteractionResult, DrugInfo, ClinicalTags } from 
 import { EMREntry } from '@/types/emr';
 import { EMRPanel } from '@/components/emr/EMRPanel';
 import { ClinicalTagsCard } from './ClinicalTagsCard';
-import { Stethoscope } from 'lucide-react';
+import { Stethoscope, Loader2 } from 'lucide-react';
+import { buildExportPayloadFromEntry, hasMeaningfulSoap } from '@/lib/emr/export-payload';
 
 const THINKING_LABELS = [
   'Analyzing symptoms…',
@@ -37,18 +38,18 @@ function ThinkingIndicator() {
 
   return (
     <div className="flex gap-3 items-start">
-      <div className="w-8 h-8 rounded-lg bg-card border border-border flex items-center justify-center shrink-0 mt-0.5 shadow-sm relative">
-        <Stethoscope size={14} className="text-primary" />
-        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary border-2 border-background animate-pulse" />
+      <div className="w-8 h-8 rounded-lg icon-bg-purple flex items-center justify-center shrink-0 mt-0.5 shadow-sm relative">
+        <Stethoscope size={14} className="text-purple-400" />
+        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-purple-500 border-2 border-background animate-pulse" />
       </div>
 
-      <div className="bg-card border border-border rounded-xl rounded-tl-sm px-4 py-3 shadow-sm flex items-center gap-3 max-w-[80%]">
+      <div className="message-assistant rounded-tl-sm px-4 py-3 shadow-sm flex items-center gap-3 max-w-[80%]">
         {/* Animated dots */}
         <div className="flex items-center gap-1 shrink-0">
           {[0, 1, 2].map((i) => (
             <span
               key={i}
-              className="w-1.5 h-1.5 rounded-full bg-primary/70 animate-bounce"
+              className="w-1.5 h-1.5 rounded-full bg-purple-400/70 animate-bounce"
               style={{ animationDelay: `${i * 0.15}s`, animationDuration: '0.9s' }}
             />
           ))}
@@ -72,11 +73,23 @@ interface MessageListProps {
 
 function findToolOutput(message: UIMessage, toolName: string): unknown | undefined {
   for (const part of message.parts) {
-    if (part.type === 'dynamic-tool') {
-      const dynamicPart = part as DynamicToolUIPart;
-      if (dynamicPart.toolName === toolName && dynamicPart.state === 'output-available') {
-        return (dynamicPart as Extract<DynamicToolUIPart, { state: 'output-available' }>).output;
-      }
+    const maybeDynamic = part as Partial<DynamicToolUIPart> & { output?: unknown; input?: unknown };
+
+    if (
+      maybeDynamic.type === 'dynamic-tool' &&
+      maybeDynamic.toolName === toolName &&
+      maybeDynamic.state === 'output-available'
+    ) {
+      return (maybeDynamic as Extract<DynamicToolUIPart, { state: 'output-available' }>).output;
+    }
+
+    // Fallback for provider/runtime variants that store tool result with different part typing.
+    if (
+      maybeDynamic.toolName === toolName &&
+      maybeDynamic.output &&
+      (maybeDynamic.state === 'output-available' || maybeDynamic.state === undefined)
+    ) {
+      return maybeDynamic.output;
     }
   }
   return undefined;
@@ -114,6 +127,64 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages, isLoading]);
+
+  useEffect(() => {
+    for (const message of messages) {
+      if (message.role !== 'assistant') continue;
+      if (!message.id) continue;
+      if (exportedMessageIdsRef.current.has(message.id)) continue;
+      if (pendingExportsRef.current.has(message.id)) continue;
+
+      const emrOutput = findToolOutput(message, 'extract_emr') as EMREntry | undefined;
+      if (!emrOutput || !hasMeaningfulSoap(emrOutput)) continue;
+
+      const timer = window.setTimeout(async () => {
+        pendingExportsRef.current.delete(message.id);
+        // Mark as exporting
+        setExporting((prev) => {
+          const next = new Set(prev);
+          next.add(message.id);
+          return next;
+        });
+
+        try {
+          const response = await fetch('/api/emr/export', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(buildExportPayloadFromEntry(emrOutput)),
+          });
+
+          const data = (await response.json()) as { ok?: boolean };
+          if (response.ok && data.ok) {
+            exportedMessageIdsRef.current.add(message.id);
+          }
+        } catch {
+          // Keep manual export path available even when auto export fails.
+        } finally {
+          // Mark as done exporting
+          setExporting((prev) => {
+            const next = new Set(prev);
+            next.delete(message.id);
+            return next;
+          });
+        }
+      }, 1200);
+
+      pendingExportsRef.current.set(message.id, timer);
+    }
+  }, [messages]);
+
+  useEffect(() => {
+    const pendingExports = pendingExportsRef.current;
+    return () => {
+      for (const timeoutId of pendingExports.values()) {
+        window.clearTimeout(timeoutId);
+      }
+      pendingExports.clear();
+    };
+  }, []);
 
   return (
     <div
@@ -164,8 +235,14 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
 
               {/* EMR panel */}
               {emrOutput && (
-                <div className="ml-11">
+                <div className="ml-11 space-y-2">
                   <EMRPanel entry={emrOutput} />
+                  {exporting.has(message.id) && (
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground border border-border rounded-lg px-3 py-2 bg-muted/30">
+                      <Loader2 size={14} className="animate-spin text-primary" />
+                      <span>Sending EMR to your connected system...</span>
+                    </div>
+                  )}
                 </div>
               )}
 
