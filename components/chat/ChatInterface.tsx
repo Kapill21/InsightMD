@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useChat } from '@ai-sdk/react';
 import { UIMessage } from 'ai';
-import Link from 'next/link';
+import { useUser, SignOutButton, SignInButton } from '@clerk/nextjs';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
 import {
@@ -15,6 +15,7 @@ import {
   FlaskConical,
   Home,
   Loader2,
+  LogOut,
   MessageSquarePlus,
   Moon,
   Send,
@@ -23,9 +24,7 @@ import {
   Stethoscope,
   Sun,
   Trash2,
-  User,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { useTheme } from 'next-themes';
 import {
   isSoapChatDisplayRequest,
@@ -33,9 +32,33 @@ import {
   isSoapGenerationRequest,
   looksLikeSoapPayload,
 } from '@/lib/emr/detection';
+import { saveChat, loadChat, getUserChats, deleteChat as deleteSupabaseChat } from '@/lib/supabase/chats';
 
 const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
 const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
+
+interface EmrExportApiResponse {
+  ok?: boolean;
+  fhirStatus?: number;
+  soapNoteText?: string;
+  skipped?: boolean;
+  error?: string;
+  responseBody?: {
+    entry?: Array<{
+      response?: {
+        location?: string;
+        lastModified?: string;
+      };
+    }>;
+  };
+}
+
+interface ExportSummary {
+  documentId?: string;
+  encounterId?: string;
+  patientId?: string;
+  timestamp: string;
+}
 
 interface StoredChatSession {
   id: string;
@@ -137,7 +160,7 @@ function buildSoapDisplayFailureMessage(error: string): string {
 
 export function ChatInterface() {
   const { user, isLoaded } = useUser();
-  const { messages, sendMessage, status, error, setMessages } = useChat();
+  const { messages, sendMessage, status, error, setMessages, stop } = useChat();
   const hasLoadedCacheRef = useRef(false);
   const lastHandledErrorRef = useRef<string>('');
   const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
@@ -150,6 +173,8 @@ export function ChatInterface() {
   const [lastSoapText, setLastSoapText] = useState('');
   const [lastExportedSoapNote, setLastExportedSoapNote] = useState('');
   const [isManualEmrExporting, setIsManualEmrExporting] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
 
   const appendAssistantStatusMessage = useCallback((text: string) => {
     const statusMessage: UIMessage = {
@@ -163,6 +188,16 @@ export function ChatInterface() {
 
   useEffect(() => {
     setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
   }, []);
 
   useEffect(() => {
@@ -669,43 +704,23 @@ export function ChatInterface() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleManualEmrExport}
-              disabled={isManualEmrExporting || !lastSoapText}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors disabled:opacity-50"
-              title={lastSoapText ? 'Export latest SOAP input to EMR' : 'Send SOAP data first'}
-            >
-              {isManualEmrExporting ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : (
-                <Send size={13} />
-              )}
-              Export Last SOAP
-            </button>
-            <Link
-              href="/settings/emr"
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors"
-              title="Open EMR settings"
-            >
-              <Settings size={13} />
-              EMR Settings
-            </Link>
-            <Badge
-              variant="outline"
-              className="model-badge"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-400 inline-block" />
-              Featherless Gemma 3 27B
-            </Badge>
-            <Badge
-              variant="outline"
-              className="voice-badge"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-purple-400 inline-block" />
-              Voice Dictation
-            </Badge>
+          <div className="flex items-center gap-3">
+            {lastSoapText && (
+              <button
+                type="button"
+                onClick={handleManualEmrExport}
+                disabled={isManualEmrExporting}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground hover:bg-accent/40 transition-colors disabled:opacity-50"
+                title="Export latest SOAP to EMR"
+              >
+                {isManualEmrExporting ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Send size={13} />
+                )}
+                Export Last SOAP
+              </button>
+            )}
             {mounted && (
               <button
                 type="button"
@@ -722,20 +737,43 @@ export function ChatInterface() {
             )}
             
             {user && (
-              <div className="flex items-center gap-2 pl-2 border-l border-border">
-                <div className="flex flex-col items-end">
-                  <p className="text-xs font-medium text-foreground">{user.emailAddresses?.[0]?.emailAddress}</p>
-                  <p className="text-[10px] text-muted-foreground">Logged in</p>
-                </div>
-                <SignOutButton redirectUrl="/">
-                  <button
-                    type="button"
-                    className="w-8 h-8 rounded-lg border border-border bg-card flex items-center justify-center hover:bg-red-500/20 hover:border-red-500/40 transition-colors"
-                    title="Sign out"
-                  >
-                    <LogOut size={14} className="text-muted-foreground" />
-                  </button>
-                </SignOutButton>
+              <div ref={userMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setUserMenuOpen((o) => !o)}
+                  className="w-8 h-8 rounded-full bg-purple-600 flex items-center justify-center text-white text-xs font-semibold hover:bg-purple-500 transition-colors select-none"
+                  title="Account"
+                >
+                  {(user.emailAddresses?.[0]?.emailAddress?.[0] ?? '?').toUpperCase()}
+                </button>
+
+                {userMenuOpen && (
+                  <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-border bg-popover shadow-xl overflow-hidden">
+                    <div className="px-4 py-3 border-b border-border bg-popover">
+                      <p className="text-xs font-medium text-popover-foreground truncate">{user.emailAddresses?.[0]?.emailAddress}</p>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">Logged in</p>
+                    </div>
+                    <div className="p-1.5">
+                      <Link
+                        href="/settings/emr"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-foreground hover:bg-accent transition-colors"
+                      >
+                        <Settings size={13} />
+                        EMR Settings
+                      </Link>
+                      <SignOutButton redirectUrl="/">
+                        <button
+                          type="button"
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-red-400 hover:bg-red-500/10 transition-colors"
+                        >
+                          <LogOut size={13} />
+                          Sign out
+                        </button>
+                      </SignOutButton>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
             {!user && (
@@ -822,7 +860,7 @@ export function ChatInterface() {
           <MessageList messages={messages} isLoading={isLoading} />
         )}
 
-        <ChatInput onSend={handleSend} isLoading={isLoading} />
+        <ChatInput onSend={handleSend} onStop={stop} isLoading={isLoading} />
       </div>
     </div>
   );

@@ -99,6 +99,9 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const prevMessageCountRef = useRef(messages.length);
+  const exportedMessageIdsRef = useRef<Set<string>>(new Set());
+  const pendingExportsRef = useRef<Map<string, number>>(new Map());
+  const [exporting, setExporting] = useState<Set<string>>(new Set());
 
   const lastMessage = messages[messages.length - 1];
   const lastAssistantHasText =
