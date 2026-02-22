@@ -1,7 +1,8 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { checkAllPairInteractions, getDrugLabel } from '@/lib/api/openfda';
-import { DrugInteractionResult, DrugInfo } from '@/types/chat';
+import { DrugInteractionResult, DrugInfo, ClinicalTags } from '@/types/chat';
+import { extractEMREntry } from '@/lib/ai/emr-extractor';
 
 export const diagnosticTools = {
   check_drug_interactions: tool({
@@ -63,6 +64,66 @@ export const diagnosticTools = {
       // Display-only tool: returns its own input so the frontend can render the TriageBadge.
       // No external API call needed.
       return assessment;
+    },
+  }),
+
+  generate_clinical_tags: tool({
+    description:
+      'Generate structured clinical tags for detected conditions, medication recommendations, and red flags from the current patient presentation. Call this tool alongside or after set_triage_level whenever you have enough information to identify likely conditions. Always call this when providing a differential diagnosis.',
+    inputSchema: z.object({
+      conditions: z
+        .array(
+          z.object({
+            name: z.string().describe('Condition name (e.g. "Community-Acquired Pneumonia")'),
+            icd10: z.string().optional().describe('ICD-10 code (e.g. "J18.9")'),
+            severity: z.enum(['mild', 'moderate', 'severe', 'critical']),
+            confidence: z.enum(['high', 'medium', 'low']),
+            redFlags: z.array(z.string()).optional().describe('Specific red flag features present'),
+          }),
+        )
+        .describe('Identified or suspected conditions from the presentation'),
+      medications: z
+        .array(
+          z.object({
+            name: z.string().describe('Drug name (generic preferred)'),
+            category: z.enum(['first-line', 'alternative', 'adjunct']),
+            indication: z.string().describe('Which condition this treats'),
+            typicalDose: z.string().optional().describe('e.g. "500mg TID × 7 days"'),
+            notes: z.string().optional().describe('Allergy notes, monitoring, or contraindications'),
+          }),
+        )
+        .describe('Medication recommendations for the identified conditions'),
+      redFlags: z
+        .array(z.string())
+        .describe('Global red flag symptoms that warrant immediate attention'),
+      clinicalScore: z
+        .object({
+          name: z.string().describe('Score name (e.g. "CURB-65", "Wells Score")'),
+          value: z.string().describe('Calculated value or category'),
+          interpretation: z.string().describe('What the score means clinically'),
+        })
+        .optional()
+        .describe('Relevant validated clinical scoring tool if applicable'),
+    }),
+    execute: async (tags): Promise<ClinicalTags> => tags,
+  }),
+
+  extract_emr: tool({
+    description:
+      'Extract a structured EMR (Electronic Medical Record) entry in SOAP format from clinician dictation, patient interview transcripts, or uploaded clinical documents. Call this tool when the user provides clinical notes, dictates patient encounter information, pastes a document, or explicitly asks to generate or structure an EMR/SOAP note.',
+    inputSchema: z.object({
+      text: z
+        .string()
+        .describe(
+          'The raw clinical text to extract EMR data from — dictation transcript, interview notes, or document content',
+        ),
+      sourceType: z
+        .enum(['dictation', 'interview', 'document', 'mixed'])
+        .default('mixed')
+        .describe('The source type of the clinical text'),
+    }),
+    execute: async ({ text, sourceType }) => {
+      return extractEMREntry(text, sourceType);
     },
   }),
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { UIMessage } from 'ai';
 import { MessageList } from './MessageList';
@@ -9,14 +9,18 @@ import {
   Activity,
   ChevronRight,
   Clock3,
+  FileText,
   FlaskConical,
   Home,
   MessageSquarePlus,
+  Moon,
   ShieldCheck,
   Stethoscope,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { useTheme } from 'next-themes';
 
 const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
 const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
@@ -28,7 +32,7 @@ interface StoredChatSession {
   messages: UIMessage[];
 }
 
-const SUGGESTIONS = [
+const ALL_SUGGESTIONS = [
   {
     icon: Activity,
     label: 'Symptom onset',
@@ -49,7 +53,52 @@ const SUGGESTIONS = [
     label: 'Image analysis',
     text: "I have a rash on my forearm — I'll attach a photo",
   },
+  {
+    icon: FileText,
+    label: 'Dictate EMR',
+    text: 'Patient is a 52-year-old male presenting with chest tightness and shortness of breath for 2 days. BP 145/92, HR 88, O2 sat 96%. History of hypertension and type 2 diabetes on lisinopril 10mg and metformin 500mg. Please generate a SOAP note.',
+  },
+  {
+    icon: Activity,
+    label: 'Chest pain',
+    text: 'I have been having sharp chest pain on the left side for the past hour, worse when I breathe in',
+  },
+  {
+    icon: FlaskConical,
+    label: 'Medication check',
+    text: 'Is it safe to take warfarin with aspirin and omeprazole?',
+  },
+  {
+    icon: Stethoscope,
+    label: 'Pediatric fever',
+    text: 'My 4-year-old has had a fever of 103°F for 2 days with no other symptoms',
+  },
+  {
+    icon: ShieldCheck,
+    label: 'Wound assessment',
+    text: "I cut my hand on glass yesterday and the wound looks red and swollen today — I'll send a photo",
+  },
+  {
+    icon: FileText,
+    label: 'Discharge summary',
+    text: 'Please structure this discharge note: 68F admitted with acute exacerbation of COPD, treated with nebulizers and steroids, discharged on prednisone taper and increased Spiriva.',
+  },
+  {
+    icon: Activity,
+    label: 'Abdominal pain',
+    text: 'I have pain in my lower right abdomen that started last night — 7/10 severity, no fever yet',
+  },
+  {
+    icon: Stethoscope,
+    label: 'Chronic condition',
+    text: 'I have type 2 diabetes and my blood sugar has been running 250–300 despite taking metformin. What should I do?',
+  },
 ];
+
+function pickRandom<T>(arr: T[], count: number): T[] {
+  const shuffled = [...arr].sort(() => Math.random() - 0.5);
+  return shuffled.slice(0, count);
+}
 
 export function ChatInterface() {
   const { messages, sendMessage, status, error, setMessages } = useChat();
@@ -58,6 +107,14 @@ export function ChatInterface() {
   const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
   const [sessions, setSessions] = useState<StoredChatSession[]>([]);
   const isLoading = status === 'streaming' || status === 'submitted';
+  const [suggestions, setSuggestions] = useState<typeof ALL_SUGGESTIONS>([]);
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setSuggestions(pickRandom(ALL_SUGGESTIONS, 4));
+    setMounted(true);
+  }, []);
 
   const buildSessionTitle = (sessionMessages: UIMessage[]): string => {
     const userMessage = sessionMessages.find((message) => message.role === 'user');
@@ -109,36 +166,32 @@ export function ChatInterface() {
     setMessages(session.messages);
   };
 
-  const deleteChat = (chatId: string) => {
+  const deleteChat = useCallback((chatId: string) => {
     if (isLoading) return;
     if (sessions.length <= 1) return;
 
-    setSessions((prev) => {
-      if (prev.length <= 1) return prev;
+    const next = sessions.filter((session) => session.id !== chatId);
 
-      const next = prev.filter((session) => session.id !== chatId);
+    try {
+      localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors.
+    }
 
-      try {
-        localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors.
+    setSessions(next);
+
+    if (activeChatId === chatId) {
+      const fallback = [...next].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      if (fallback) {
+        setActiveChatId(fallback.id);
+        setMessages(fallback.messages);
+      } else {
+        const freshId = createSessionId();
+        setActiveChatId(freshId);
+        setMessages([]);
       }
-
-      if (activeChatId === chatId) {
-        const fallback = [...next].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-        if (fallback) {
-          setActiveChatId(fallback.id);
-          setMessages(fallback.messages);
-        } else {
-          const freshId = createSessionId();
-          setActiveChatId(freshId);
-          setMessages([]);
-        }
-      }
-
-      return next;
-    });
-  };
+    }
+  }, [isLoading, sessions, activeChatId, setMessages]);
 
   const sortedSessions = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -172,8 +225,9 @@ export function ChatInterface() {
   useEffect(() => {
     if (!hasLoadedCacheRef.current) return;
 
-    const chatId = activeChatId ?? createSessionId();
-    if (!activeChatId) setActiveChatId(chatId);
+    if (!activeChatId) return;
+
+    const chatId = activeChatId;
 
     const title = buildSessionTitle(messages);
 
@@ -389,6 +443,20 @@ export function ChatInterface() {
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />
               Voice Dictation
             </Badge>
+            {mounted && (
+              <button
+                type="button"
+                onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+                className="w-8 h-8 rounded-md border border-border bg-card flex items-center justify-center hover:bg-accent/50 transition-colors"
+                title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                {resolvedTheme === 'dark' ? (
+                  <Sun size={14} className="text-muted-foreground" />
+                ) : (
+                  <Moon size={14} className="text-muted-foreground" />
+                )}
+              </button>
+            )}
           </div>
         </header>
 
@@ -399,8 +467,8 @@ export function ChatInterface() {
         )}
 
         {messages.length === 0 ? (
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <div className="max-w-2xl mx-auto px-6 py-5 space-y-4">
+          <div className="flex-1 min-h-0 flex flex-col justify-center overflow-y-auto">
+            <div className="max-w-2xl w-full mx-auto px-6 py-6 space-y-5">
               <div className="text-center space-y-2">
                 <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mx-auto">
                   <Stethoscope size={20} className="text-primary" />
@@ -424,8 +492,8 @@ export function ChatInterface() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {SUGGESTIONS.map(({ icon: Icon, label, text }) => (
+              <div className="grid grid-cols-2 gap-2.5">
+                {suggestions.map(({ icon: Icon, label, text }: typeof ALL_SUGGESTIONS[number]) => (
                   <button
                     key={label}
                     onClick={() => handleSend(text)}
@@ -434,7 +502,7 @@ export function ChatInterface() {
                     <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 mt-0.5 group-hover:bg-primary/20 transition-colors">
                       <Icon size={15} className="text-primary" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-semibold text-primary mb-0.5 uppercase tracking-wide">
                         {label}
                       </p>
