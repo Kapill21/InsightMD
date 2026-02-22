@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import { ImagePreview } from './ImagePreview';
 import { VoiceButton } from './VoiceButton';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -18,7 +18,30 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
   const [interimText, setInterimText] = useState('');
   const [files, setFiles] = useState<FileList | undefined>();
   const [error, setError] = useState<string>('');
+  const [isMobile, setIsMobile] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-resize textarea based on content
+  const adjustTextareaHeight = () => {
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
+    }
+  };
+
+  useEffect(() => {
+    adjustTextareaHeight();
+  }, [input]);
+
+  // Detect mobile screen size
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 640);
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    return () => window.removeEventListener('resize', checkMobile);
+  }, []);
 
   const { isListening, isSupported, startListening, stopListening } = useVoiceInput({
     onResult: (transcript) => {
@@ -42,6 +65,8 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
     setFiles(undefined);
     setError('');
     if (fileRef.current) fileRef.current.value = '';
+    // Reset textarea height
+    if (textareaRef.current) textareaRef.current.style.height = 'auto';
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -109,10 +134,11 @@ export function ChatInput({ onSend, onStop, isLoading }: ChatInputProps) {
         {/* Main textarea */}
         <div className="flex-1 relative">
           <textarea
+            ref={textareaRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Describe symptoms..."
+            placeholder={isMobile ? "Describe symptoms..." : "Describe symptoms, conditions, or ask about medications..."}
             rows={1}
             disabled={isLoading}
             className={cn(
