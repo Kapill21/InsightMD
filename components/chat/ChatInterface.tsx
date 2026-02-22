@@ -115,9 +115,14 @@ export function ChatInterface() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setSuggestions(pickRandom(ALL_SUGGESTIONS, 4));
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (messages.length === 0) {
+      setSuggestions(pickRandom(ALL_SUGGESTIONS, 4));
+    }
+  }, [messages.length]);
 
   const buildSessionTitle = (sessionMessages: UIMessage[]): string => {
     const userMessage = sessionMessages.find((message) => message.role === 'user');
