@@ -38,18 +38,18 @@ function ThinkingIndicator() {
 
   return (
     <div className="flex gap-3 items-start">
-      <div className="w-8 h-8 rounded-lg bg-card border border-border flex items-center justify-center shrink-0 mt-0.5 shadow-sm relative">
-        <Stethoscope size={14} className="text-primary" />
-        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary border-2 border-background animate-pulse" />
+      <div className="w-8 h-8 rounded-lg icon-bg-purple flex items-center justify-center shrink-0 mt-0.5 shadow-sm relative">
+        <Stethoscope size={14} className="text-purple-400" />
+        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-purple-500 border-2 border-background animate-pulse" />
       </div>
 
-      <div className="bg-card border border-border rounded-xl rounded-tl-sm px-4 py-3 shadow-sm flex items-center gap-3 max-w-[80%]">
+      <div className="message-assistant rounded-tl-sm px-4 py-3 shadow-sm flex items-center gap-3 max-w-[80%]">
         {/* Animated dots */}
         <div className="flex items-center gap-1 shrink-0">
           {[0, 1, 2].map((i) => (
             <span
               key={i}
-              className="w-1.5 h-1.5 rounded-full bg-primary/70 animate-bounce"
+              className="w-1.5 h-1.5 rounded-full bg-purple-400/70 animate-bounce"
               style={{ animationDelay: `${i * 0.15}s`, animationDuration: '0.9s' }}
             />
           ))}

@@ -1,11 +1,18 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { DM_Sans, Sora, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { AnimatedBackground } from "@/components/AnimatedBackground";
 import { ClerkProvider } from "@clerk/nextjs";
 
-const inter = Inter({
-  variable: "--font-inter",
+const dmSans = DM_Sans({
+  variable: "--font-dm-sans",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+const sora = Sora({
+  variable: "--font-sora",
   subsets: ["latin"],
   display: "swap",
 });
@@ -29,9 +36,12 @@ export default function RootLayout({
 }>) {
   return (
     <ClerkProvider>
-      <html lang="en" suppressHydrationWarning>
-        <body className={`${inter.variable} ${jetbrainsMono.variable} antialiased font-sans`}>
-          <ThemeProvider>{children}</ThemeProvider>
+      <html lang="en" suppressHydrationWarning className="dark">
+        <body className={`${dmSans.variable} ${sora.variable} ${jetbrainsMono.variable} antialiased font-sans`}>
+          <ThemeProvider>
+            <AnimatedBackground />
+            {children}
+          </ThemeProvider>
         </body>
       </html>
     </ClerkProvider>

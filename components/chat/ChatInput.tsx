@@ -59,7 +59,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
   };
 
   return (
-    <div className="border-t border-border bg-card/80 backdrop-blur-sm px-4 pt-3 pb-4 shadow-[0_-1px_0_rgba(0,0,0,0.04)]">
+    <div className="premium-input-container">
       {/* File previews */}
       {files && files.length > 0 && (
         <div className="flex gap-2 mb-2.5">
@@ -92,7 +92,7 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex items-end gap-2">
+      <form onSubmit={handleSubmit} className="flex items-center gap-3">
         {/* Main textarea */}
         <div className="flex-1 relative">
           <textarea
@@ -100,15 +100,11 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Describe symptoms, ask about medications, or attach documents/images…"
-            rows={2}
+            rows={1}
             disabled={isLoading}
             className={cn(
-              'w-full resize-none rounded-xl border bg-background px-3.5 py-2.5 text-sm',
-              'placeholder:text-muted-foreground/60',
-              'focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50',
-              'transition-colors disabled:opacity-50',
-              'min-h-[52px] max-h-40',
-              isListening && 'border-red-300 focus:ring-red-300/30',
+              'premium-input',
+              isListening && 'border-red-500/50 focus:ring-red-500/30',
             )}
           />
         </div>
@@ -129,9 +125,9 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
           onClick={() => fileRef.current?.click()}
           disabled={isLoading}
           title="Attach image or document (max 10 MB each)"
-          className="w-9 h-9 rounded-lg border border-border bg-card text-muted-foreground hover:border-primary hover:text-primary hover:bg-primary/5 flex items-center justify-center shrink-0 transition-all disabled:opacity-40"
+          className="input-icon"
         >
-          <Paperclip size={15} />
+          <Paperclip size={16} />
         </button>
 
         {/* Voice input button */}
@@ -148,17 +144,17 @@ export function ChatInput({ onSend, isLoading }: ChatInputProps) {
           disabled={!canSend}
           title="Send"
           className={cn(
-            'w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-all',
+            'w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-all',
             canSend
-              ? 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm'
+              ? 'bg-purple-600 text-white hover:bg-purple-500 shadow-sm shadow-purple-500/25'
               : 'bg-muted text-muted-foreground cursor-not-allowed',
           )}
         >
-          <Send size={15} />
+          <Send size={16} />
         </button>
       </form>
 
-      <p className="text-[10px] text-muted-foreground/60 mt-2 px-0.5">
+      <p className="text-[10px] text-muted-foreground mt-2 px-0.5">
         For clinical decision support only. Not a substitute for licensed physician judgment.
         Always verify information independently.
       </p>
