@@ -1,8 +1,9 @@
-import { createGroq } from '@ai-sdk/groq';
+import { createOpenAI } from '@ai-sdk/openai';
 
-const groqProvider = createGroq({
-	apiKey: process.env.GROQ_API_KEY,
+const featherlessProvider = createOpenAI({
+	apiKey: process.env.FEATHERLESS_API_KEY,
+	baseURL: process.env.FEATHERLESS_BASE_URL ?? 'https://api.featherless.ai/v1',
 });
 
-// Primary chat model (fast and strong for reasoning/tool use).
-export const diagnosticModel = groqProvider('llama-3.3-70b-versatile');
+// Unified multimodal model for chat, images, and documents.
+export const diagnosticModel = featherlessProvider.chat('google/gemma-3-27b-it');

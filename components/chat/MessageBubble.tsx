@@ -3,9 +3,39 @@
 import { UIMessage } from 'ai';
 import { cn } from '@/lib/utils';
 import { ExternalLink, FileText, Stethoscope, User } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 interface MessageBubbleProps {
   message: UIMessage;
+}
+
+const TOOL_NAMES_PATTERN =
+  'check_drug_interactions|get_drug_info|set_triage_level|generate_clinical_tags|extract_emr';
+
+// Matches any of: <tool_call>…</tool_call>, <tool_code>…</tool_code>, [TOOL_CALL]…[/TOOL_CALL]
+const BLOCK_TAG_RE = /<tool_(?:call|code)>[\s\S]*?<\/tool_(?:call|code)>|\[TOOL_CALLS?\][\s\S]*?\[\/TOOL_CALLS?\]/gi;
+// Matches the start of a tool invocation: toolname(  — used to find the cut point
+const TOOL_INVOCATION_RE = new RegExp(`\\b(?:${TOOL_NAMES_PATTERN})\\s*\\(`, 'i');
+
+function sanitizeAssistantText(text: string): string {
+  // 1. Strip XML/bracket-style tool call blocks and fenced code blocks
+  let result = text
+    .replace(BLOCK_TAG_RE, '')
+    .replace(/```[\s\S]*?```/g, '');
+
+  // 2. Cut at the first tool invocation.
+  //    Tool calls always appear at the tail of the model output; nested parentheses
+  //    (e.g. ICD-10 codes) make end-matching unreliable, so we simply truncate here.
+  const cutIdx = result.search(TOOL_INVOCATION_RE);
+  if (cutIdx !== -1) {
+    result = result.slice(0, cutIdx);
+  }
+
+  return result
+    .replace(/\s*\[R\d+\]/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 export function MessageBubble({ message }: MessageBubbleProps) {
@@ -85,6 +115,8 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         {/* Text content */}
         {textParts.map((part, i) => {
           if (part.type !== 'text') return null;
+          const text = isUser ? part.text : sanitizeAssistantText(part.text);
+          if (!text) return null;
           return (
             <div
               key={i}
@@ -95,7 +127,32 @@ export function MessageBubble({ message }: MessageBubbleProps) {
                   : 'bg-card border border-border text-foreground rounded-tl-sm',
               )}
             >
-              {part.text}
+              {isUser ? (
+                text
+              ) : (
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
+                    ul: ({ children }) => <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>,
+                    ol: ({ children }) => <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>,
+                    li: ({ children }) => <li>{children}</li>,
+                    strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+                    a: ({ href, children }) => (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline underline-offset-2"
+                      >
+                        {children}
+                      </a>
+                    ),
+                  }}
+                >
+                  {text}
+                </ReactMarkdown>
+              )}
             </div>
           );
         })}

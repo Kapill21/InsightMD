@@ -1,13 +1,70 @@
 'use client';
 
 import { UIMessage, DynamicToolUIPart } from 'ai';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Skeleton } from '@/components/ui/skeleton';
 import { MessageBubble } from './MessageBubble';
 import { TriageBadge } from './TriageBadge';
 import { DrugInteractionCard } from './DrugInteractionCard';
-import { TriageAssessment, DrugInteractionResult, DrugInfo } from '@/types/chat';
+import { TriageAssessment, DrugInteractionResult, DrugInfo, ClinicalTags } from '@/types/chat';
+import { EMREntry } from '@/types/emr';
+import { EMRPanel } from '@/components/emr/EMRPanel';
+import { ClinicalTagsCard } from './ClinicalTagsCard';
+import { Stethoscope } from 'lucide-react';
+
+const THINKING_LABELS = [
+  'Analyzing symptoms…',
+  'Reviewing clinical data…',
+  'Generating assessment…',
+  'Checking differentials…',
+  'Consulting guidelines…',
+  'Evaluating red flags…',
+];
+
+function ThinkingIndicator() {
+  const [labelIndex, setLabelIndex] = useState(0);
+  const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    const cycle = setInterval(() => {
+      setVisible(false);
+      setTimeout(() => {
+        setLabelIndex((i) => (i + 1) % THINKING_LABELS.length);
+        setVisible(true);
+      }, 300);
+    }, 2200);
+    return () => clearInterval(cycle);
+  }, []);
+
+  return (
+    <div className="flex gap-3 items-start">
+      <div className="w-8 h-8 rounded-lg bg-card border border-border flex items-center justify-center shrink-0 mt-0.5 shadow-sm relative">
+        <Stethoscope size={14} className="text-primary" />
+        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary border-2 border-background animate-pulse" />
+      </div>
+
+      <div className="bg-card border border-border rounded-xl rounded-tl-sm px-4 py-3 shadow-sm flex items-center gap-3 max-w-[80%]">
+        {/* Animated dots */}
+        <div className="flex items-center gap-1 shrink-0">
+          {[0, 1, 2].map((i) => (
+            <span
+              key={i}
+              className="w-1.5 h-1.5 rounded-full bg-primary/70 animate-bounce"
+              style={{ animationDelay: `${i * 0.15}s`, animationDuration: '0.9s' }}
+            />
+          ))}
+        </div>
+        {/* Cycling status text */}
+        <span
+          className="text-xs text-muted-foreground transition-opacity duration-300"
+          style={{ opacity: visible ? 1 : 0 }}
+        >
+          {THINKING_LABELS[labelIndex]}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 interface MessageListProps {
   messages: UIMessage[];
@@ -28,6 +85,16 @@ function findToolOutput(message: UIMessage, toolName: string): unknown | undefin
 
 export function MessageList({ messages, isLoading }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  // Show thinking indicator when:
+  // - loading and no messages yet, OR
+  // - loading and last message is from the user (waiting for first response token), OR
+  // - loading and last assistant message has no text yet (tools running before first text)
+  const lastMessage = messages[messages.length - 1];
+  const lastAssistantHasText =
+    lastMessage?.role === 'assistant' &&
+    lastMessage.parts.some((p) => p.type === 'text' && (p as { type: 'text'; text: string }).text.trim().length > 0);
+  const shouldShowTypingIndicator =
+    isLoading && (!lastAssistantHasText || lastMessage?.role === 'user' || messages.length === 0);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -44,6 +111,8 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
             | DrugInteractionResult
             | undefined;
           const drugInfoOutput = findToolOutput(message, 'get_drug_info') as DrugInfo | undefined;
+          const emrOutput = findToolOutput(message, 'extract_emr') as EMREntry | undefined;
+          const clinicalTagsOutput = findToolOutput(message, 'generate_clinical_tags') as ClinicalTags | undefined;
 
           return (
             <div key={message.id} className="space-y-2">
@@ -65,6 +134,20 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
               {drugOutput && (
                 <div className="ml-11">
                   <DrugInteractionCard result={drugOutput} />
+                </div>
+              )}
+
+              {/* Clinical tags + medication recommendations */}
+              {clinicalTagsOutput && (
+                <div className="ml-11">
+                  <ClinicalTagsCard tags={clinicalTagsOutput} />
+                </div>
+              )}
+
+              {/* EMR panel */}
+              {emrOutput && (
+                <div className="ml-11">
+                  <EMRPanel entry={emrOutput} />
                 </div>
               )}
 
@@ -92,19 +175,8 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
           );
         })}
 
-        {/* Loading indicator */}
-        {isLoading && (
-          <div className="flex gap-3 items-start">
-            <div className="w-8 h-8 rounded-lg bg-card border border-border flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
-              <span className="text-primary text-[10px] font-bold tracking-tight">MD</span>
-            </div>
-            <div className="space-y-2 flex-1 max-w-[80%] pt-1">
-              <Skeleton className="h-3.5 w-3/4 rounded-md" />
-              <Skeleton className="h-3.5 w-1/2 rounded-md" />
-              <Skeleton className="h-3.5 w-2/3 rounded-md" />
-            </div>
-          </div>
-        )}
+        {/* Thinking indicator */}
+        {shouldShowTypingIndicator && <ThinkingIndicator />}
 
         <div ref={bottomRef} />
       </div>

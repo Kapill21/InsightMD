@@ -1,16 +1,38 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { UIMessage } from 'ai';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
-import { Activity, ChevronRight, FlaskConical, Home, Pill, ShieldCheck, Stethoscope } from 'lucide-react';
+import {
+  Activity,
+  ChevronRight,
+  Clock3,
+  FileText,
+  FlaskConical,
+  Home,
+  MessageSquarePlus,
+  Moon,
+  ShieldCheck,
+  Stethoscope,
+  Sun,
+  Trash2,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { useTheme } from 'next-themes';
 
-const CHAT_CACHE_KEY = 'insightmd.chat.v1';
+const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
+const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
 
-const SUGGESTIONS = [
+interface StoredChatSession {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: UIMessage[];
+}
+
+const ALL_SUGGESTIONS = [
   {
     icon: Activity,
     label: 'Symptom onset',
@@ -31,25 +53,170 @@ const SUGGESTIONS = [
     label: 'Image analysis',
     text: "I have a rash on my forearm — I'll attach a photo",
   },
+  {
+    icon: FileText,
+    label: 'Dictate EMR',
+    text: 'Patient is a 52-year-old male presenting with chest tightness and shortness of breath for 2 days. BP 145/92, HR 88, O2 sat 96%. History of hypertension and type 2 diabetes on lisinopril 10mg and metformin 500mg. Please generate a SOAP note.',
+  },
+  {
+    icon: Activity,
+    label: 'Chest pain',
+    text: 'I have been having sharp chest pain on the left side for the past hour, worse when I breathe in',
+  },
+  {
+    icon: FlaskConical,
+    label: 'Medication check',
+    text: 'Is it safe to take warfarin with aspirin and omeprazole?',
+  },
+  {
+    icon: Stethoscope,
+    label: 'Pediatric fever',
+    text: 'My 4-year-old has had a fever of 103°F for 2 days with no other symptoms',
+  },
+  {
+    icon: ShieldCheck,
+    label: 'Wound assessment',
+    text: "I cut my hand on glass yesterday and the wound looks red and swollen today — I'll send a photo",
+  },
+  {
+    icon: FileText,
+    label: 'Discharge summary',
+    text: 'Please structure this discharge note: 68F admitted with acute exacerbation of COPD, treated with nebulizers and steroids, discharged on prednisone taper and increased Spiriva.',
+  },
+  {
+    icon: Activity,
+    label: 'Abdominal pain',
+    text: 'I have pain in my lower right abdomen that started last night — 7/10 severity, no fever yet',
+  },
+  {
+    icon: Stethoscope,
+    label: 'Chronic condition',
+    text: 'I have type 2 diabetes and my blood sugar has been running 250–300 despite taking metformin. What should I do?',
+  },
 ];
+
+function pickRandom<T>(arr: T[], count: number): T[] {
+  const shuffled = [...arr].sort(() => Math.random() - 0.5);
+  return shuffled.slice(0, count);
+}
 
 export function ChatInterface() {
   const { messages, sendMessage, status, error, setMessages } = useChat();
   const hasLoadedCacheRef = useRef(false);
   const lastHandledErrorRef = useRef<string>('');
+  const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<StoredChatSession[]>([]);
   const isLoading = status === 'streaming' || status === 'submitted';
+  const [suggestions, setSuggestions] = useState<typeof ALL_SUGGESTIONS>([]);
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    setSuggestions(pickRandom(ALL_SUGGESTIONS, 4));
+    setMounted(true);
+  }, []);
+
+  const buildSessionTitle = (sessionMessages: UIMessage[]): string => {
+    const userMessage = sessionMessages.find((message) => message.role === 'user');
+    const text = userMessage?.parts
+      .filter((part) => part.type === 'text')
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join(' ')
+      .trim();
+
+    if (!text) return 'New Consultation';
+    return text.length > 52 ? `${text.slice(0, 52)}…` : text;
+  };
+
+  const loadSessions = (): StoredChatSession[] => {
     try {
-      const cached = localStorage.getItem(CHAT_CACHE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached) as UIMessage[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMessages(parsed);
-        }
+      const raw = localStorage.getItem(CHAT_SESSIONS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as StoredChatSession[];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((session) => Array.isArray(session.messages));
+    } catch {
+      return [];
+    }
+  };
+
+  const createSessionId = () => `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const setActiveChatId = (id: string) => {
+    setActiveChatIdState(id);
+    try {
+      localStorage.setItem(ACTIVE_CHAT_ID_KEY, id);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
+  const startNewChat = () => {
+    if (isLoading) return;
+    const newId = createSessionId();
+    setActiveChatId(newId);
+    setMessages([]);
+  };
+
+  const switchToChat = (chatId: string) => {
+    if (isLoading) return;
+    const session = sessions.find((item) => item.id === chatId);
+    if (!session) return;
+    setActiveChatId(chatId);
+    setMessages(session.messages);
+  };
+
+  const deleteChat = useCallback((chatId: string) => {
+    if (isLoading) return;
+    if (sessions.length <= 1) return;
+
+    const next = sessions.filter((session) => session.id !== chatId);
+
+    try {
+      localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors.
+    }
+
+    setSessions(next);
+
+    if (activeChatId === chatId) {
+      const fallback = [...next].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      if (fallback) {
+        setActiveChatId(fallback.id);
+        setMessages(fallback.messages);
+      } else {
+        const freshId = createSessionId();
+        setActiveChatId(freshId);
+        setMessages([]);
+      }
+    }
+  }, [isLoading, sessions, activeChatId, setMessages]);
+
+  const sortedSessions = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+
+  useEffect(() => {
+    const cachedSessions = loadSessions();
+    setSessions(cachedSessions);
+
+    try {
+      const activeId = localStorage.getItem(ACTIVE_CHAT_ID_KEY);
+      const activeSession = activeId
+        ? cachedSessions.find((session) => session.id === activeId)
+        : cachedSessions[0];
+
+      if (activeSession) {
+        setActiveChatIdState(activeSession.id);
+        setMessages(activeSession.messages);
+      } else {
+        const freshId = createSessionId();
+        setActiveChatId(freshId);
+        setMessages([]);
       }
     } catch {
-      // Ignore malformed cache and continue with empty chat.
+      const freshId = createSessionId();
+      setActiveChatId(freshId);
+      setMessages([]);
     } finally {
       hasLoadedCacheRef.current = true;
     }
@@ -57,25 +224,50 @@ export function ChatInterface() {
 
   useEffect(() => {
     if (!hasLoadedCacheRef.current) return;
-    try {
-      localStorage.setItem(CHAT_CACHE_KEY, JSON.stringify(messages));
-    } catch {
-      // Ignore storage errors (private mode, quota exceeded, etc.)
-    }
-  }, [messages]);
+
+    if (!activeChatId) return;
+
+    const chatId = activeChatId;
+
+    const title = buildSessionTitle(messages);
+
+    setSessions((prev) => {
+      const existingSession = prev.find((session) => session.id === chatId);
+      const previousSnapshot = existingSession ? JSON.stringify(existingSession.messages) : '';
+      const currentSnapshot = JSON.stringify(messages);
+      const messagesChanged = previousSnapshot !== currentSnapshot;
+
+      const nextSession: StoredChatSession = {
+        id: chatId,
+        title,
+        updatedAt: messagesChanged ? Date.now() : existingSession?.updatedAt ?? Date.now(),
+        messages,
+      };
+
+      const index = prev.findIndex((session) => session.id === chatId);
+      const updatedSessions =
+        index >= 0
+          ? prev.map((session, i) => (i === index ? nextSession : session))
+          : [nextSession, ...prev];
+
+      try {
+        localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(updatedSessions));
+      } catch {
+        // Ignore storage errors.
+      }
+
+      return updatedSessions;
+    });
+  }, [messages, activeChatId]);
 
   const handleSend = (text: string, files?: FileList) => {
     if (!text && !files) return;
-    sendMessage({ text, files });
-  };
 
-  const handleGoHome = () => {
-    setMessages([]);
-    try {
-      localStorage.removeItem(CHAT_CACHE_KEY);
-    } catch {
-      // Ignore storage errors.
+    if (!activeChatId) {
+      setActiveChatId(createSessionId());
     }
+
+    sendMessage({ text, files });
   };
 
   useEffect(() => {
@@ -98,7 +290,7 @@ export function ChatInterface() {
         {
           type: 'text',
           text:
-            'Google Gemini quota is currently exhausted, so live AI generation is temporarily unavailable. I can still help with a safe fallback: share age, key symptoms, duration, severity (1–10), medications, allergies, and red flags (chest pain, shortness of breath, confusion, severe bleeding). I will provide structured triage guidance while quota is restored.',
+            'Featherless model quota is currently exhausted, so live AI generation is temporarily unavailable. I can still help with a safe fallback: share age, key symptoms, duration, severity (1–10), medications, allergies, and red flags (chest pain, shortness of breath, confusion, severe bleeding). I will provide structured triage guidance while quota is restored.',
         },
       ],
     };
@@ -113,16 +305,14 @@ export function ChatInterface() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
-      {/* ── Left Sidebar ─────────────────────────────────────────── */}
-      <aside className="hidden lg:flex flex-col w-60 shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
-        {/* Brand */}
+      <aside className="hidden lg:flex flex-col w-72 shrink-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
         <button
           type="button"
-          onClick={handleGoHome}
-          className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-sidebar-border hover:bg-sidebar-accent/40 transition-colors text-left"
-          title="Home"
+          onClick={startNewChat}
+          className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-sidebar-border hover:bg-sidebar-accent/70 active:scale-[0.99] transition-all text-left cursor-pointer"
+          title="Start new chat"
         >
-          <div className="w-8 h-8 rounded-md bg-sidebar-primary/20 flex items-center justify-center">
+          <div className="w-8 h-8 rounded-md bg-sidebar-primary/25 ring-1 ring-sidebar-primary/40 flex items-center justify-center shadow-sm">
             <Home size={16} className="text-sidebar-primary" />
           </div>
           <div>
@@ -131,28 +321,84 @@ export function ChatInterface() {
           </div>
         </button>
 
-        {/* Nav items */}
-        <nav className="flex-1 px-3 py-4 space-y-1">
-          {[
-            { icon: Activity, label: 'Symptom Triage', active: true },
-            { icon: Pill, label: 'Drug Interactions' },
-            { icon: FlaskConical, label: 'Lab Interpretation' },
-          ].map(({ icon: Icon, label, active }) => (
-            <button
-              key={label}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition-colors ${
-                active
-                  ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
-                  : 'text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
-              }`}
-            >
-              <Icon size={15} />
-              {label}
-            </button>
-          ))}
-        </nav>
+        <div className="px-3 pt-3">
+          <button
+            type="button"
+            onClick={startNewChat}
+            disabled={isLoading}
+            className="w-full flex items-center justify-center gap-1.5 rounded-md bg-sidebar-primary text-sidebar-primary-foreground text-xs font-semibold px-3 py-2 hover:opacity-90 disabled:opacity-50 transition-opacity"
+          >
+            <MessageSquarePlus size={14} />
+            New Chat
+          </button>
+        </div>
 
-        {/* Footer disclaimer */}
+        <div className="px-3 py-4">
+          <div className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm bg-sidebar-accent text-sidebar-accent-foreground font-medium">
+            <Activity size={15} />
+            Symptom Triage
+          </div>
+        </div>
+
+        <div className="px-3 pb-3 border-t border-sidebar-border/70 pt-3 flex-1 min-h-0">
+          <div className="flex items-center gap-1.5 px-1.5 mb-2 text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/60">
+            <Clock3 size={12} />
+            Recent Chats
+          </div>
+          <div className="space-y-1.5 h-full overflow-y-auto pr-1 pb-2">
+            {sortedSessions.slice(0, 20).map((session) => {
+              const isActive = activeChatId === session.id;
+              return (
+                <div
+                  key={session.id}
+                  className={`rounded-md border transition-colors ${
+                    isActive
+                      ? 'bg-sidebar-accent text-sidebar-accent-foreground border-sidebar-ring/40'
+                      : 'bg-transparent text-sidebar-foreground/70 border-transparent hover:bg-sidebar-accent/40 hover:text-sidebar-foreground'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => switchToChat(session.id)}
+                    className="w-full text-left px-3 pt-2.5 pb-1"
+                    title={session.title}
+                  >
+                    <p className="text-sm font-medium truncate">{session.title}</p>
+                    <p className="text-xs text-sidebar-foreground/50 mt-0.5">
+                      {new Date(session.updatedAt).toLocaleString([], {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}
+                    </p>
+                  </button>
+
+                  <div className="px-3 pb-2.5 pt-1 flex justify-end">
+                    {sortedSessions.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => deleteChat(session.id)}
+                        className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded border border-sidebar-border/60 hover:border-destructive/40 hover:text-destructive transition-colors disabled:opacity-50"
+                        title="Delete chat"
+                      >
+                        <Trash2 size={12} />
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {sortedSessions.length === 0 && (
+              <p className="text-[11px] text-sidebar-foreground/45 px-2 py-1">No saved chats yet</p>
+            )}
+          </div>
+        </div>
+
         <div className="px-4 py-3 border-t border-sidebar-border">
           <p className="text-[10px] text-sidebar-foreground/40 leading-relaxed">
             For clinical decision support only. Not a substitute for physician judgment.
@@ -160,25 +406,21 @@ export function ChatInterface() {
         </div>
       </aside>
 
-      {/* ── Main Panel ───────────────────────────────────────────── */}
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-        {/* Header */}
         <header className="sticky top-0 z-20 flex items-center justify-between px-5 py-3 bg-card border-b border-border shrink-0 shadow-sm">
           <div className="flex items-center gap-3">
-            {/* Mobile brand */}
             <button
               type="button"
-              onClick={handleGoHome}
-              className="flex lg:hidden items-center gap-2"
-              title="Home"
+              onClick={startNewChat}
+              className="flex lg:hidden items-center gap-2 rounded-md px-2.5 py-1.5 border border-border bg-card hover:bg-accent/40 transition-colors"
+              title="New chat"
             >
-              <div className="w-7 h-7 rounded-md bg-primary/10 flex items-center justify-center">
+              <div className="w-7 h-7 rounded-md bg-primary/15 ring-1 ring-primary/25 flex items-center justify-center">
                 <Home size={14} className="text-primary" />
               </div>
               <span className="text-sm font-semibold">InsightMD</span>
             </button>
 
-            {/* Breadcrumb on desktop */}
             <div className="hidden lg:flex items-center gap-1.5 text-sm text-muted-foreground">
               <span className="font-medium text-foreground">Symptom Triage</span>
               <ChevronRight size={14} />
@@ -187,18 +429,37 @@ export function ChatInterface() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="text-[10px] border-green-300 text-green-700 bg-green-50 gap-1 px-2 py-0.5">
+            <Badge
+              variant="outline"
+              className="text-[10px] border-green-300 text-green-700 bg-green-50 gap-1 px-2 py-0.5"
+            >
               <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
-              Groq Llama 3.3 70B
+              Featherless Gemma 3 27B
             </Badge>
-            <Badge variant="outline" className="text-[10px] border-blue-300 text-blue-700 bg-blue-50 gap-1 px-2 py-0.5">
+            <Badge
+              variant="outline"
+              className="text-[10px] border-blue-300 text-blue-700 bg-blue-50 gap-1 px-2 py-0.5"
+            >
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />
               Voice Dictation
             </Badge>
+            {mounted && (
+              <button
+                type="button"
+                onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+                className="w-8 h-8 rounded-md border border-border bg-card flex items-center justify-center hover:bg-accent/50 transition-colors"
+                title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                {resolvedTheme === 'dark' ? (
+                  <Sun size={14} className="text-muted-foreground" />
+                ) : (
+                  <Moon size={14} className="text-muted-foreground" />
+                )}
+              </button>
+            )}
           </div>
         </header>
 
-        {/* Body: empty state OR message list */}
         {error && (
           <div className="mx-4 mt-4 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             Response failed: {error.message}
@@ -206,22 +467,20 @@ export function ChatInterface() {
         )}
 
         {messages.length === 0 ? (
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <div className="max-w-2xl mx-auto px-6 py-10 space-y-8">
-              {/* Hero */}
-              <div className="text-center space-y-3">
-                <div className="w-14 h-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center mx-auto">
-                  <Stethoscope size={26} className="text-primary" />
+          <div className="flex-1 min-h-0 flex flex-col justify-center overflow-y-auto">
+            <div className="max-w-2xl w-full mx-auto px-6 py-6 space-y-5">
+              <div className="text-center space-y-2">
+                <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mx-auto">
+                  <Stethoscope size={20} className="text-primary" />
                 </div>
-                <h1 className="text-2xl font-semibold tracking-tight">Clinical Symptom Triage</h1>
-                <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
+                <h1 className="text-xl font-semibold tracking-tight">Clinical Symptom Triage</h1>
+                <p className="text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
                   Describe your patient&apos;s presentation, attach clinical images, or ask about
                   medications. Receive differential diagnoses, triage guidance, and drug interaction
-                  checks powered by Groq.
+                  checks powered by Featherless.
                 </p>
               </div>
 
-              {/* Divider */}
               <div className="relative">
                 <div className="absolute inset-0 flex items-center">
                   <div className="w-full border-t border-border" />
@@ -233,37 +492,23 @@ export function ChatInterface() {
                 </div>
               </div>
 
-              {/* Suggestion cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {SUGGESTIONS.map(({ icon: Icon, label, text }) => (
+              <div className="grid grid-cols-2 gap-2.5">
+                {suggestions.map(({ icon: Icon, label, text }: typeof ALL_SUGGESTIONS[number]) => (
                   <button
                     key={label}
                     onClick={() => handleSend(text)}
-                    className="flex items-start gap-3 p-4 rounded-xl bg-card border border-border hover:border-primary/40 hover:bg-accent/50 text-left transition-all group shadow-sm"
+                    className="flex items-start gap-3 p-3 rounded-xl bg-card border border-border hover:border-primary/40 hover:bg-accent/50 text-left transition-all group shadow-sm"
                   >
                     <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 mt-0.5 group-hover:bg-primary/20 transition-colors">
                       <Icon size={15} className="text-primary" />
                     </div>
-                    <div>
-                      <p className="text-xs font-semibold text-primary mb-0.5 uppercase tracking-wide">{label}</p>
-                      <p className="text-sm text-foreground/80 leading-snug">{text}</p>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-primary mb-0.5 uppercase tracking-wide">
+                        {label}
+                      </p>
+                      <p className="text-sm text-foreground/80 leading-snug line-clamp-2">{text}</p>
                     </div>
                   </button>
-                ))}
-              </div>
-
-              {/* Capabilities row */}
-              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-2">
-                {[
-                  { dot: 'bg-emerald-500', label: 'Symptom analysis & differentials' },
-                  { dot: 'bg-sky-500',   label: 'Clinical image analysis' },
-                  { dot: 'bg-amber-500', label: 'Drug interaction checks' },
-                  { dot: 'bg-violet-500', label: 'Care-level triage guidance' },
-                ].map(({ dot, label }) => (
-                  <span key={label} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className={`w-2 h-2 rounded-full ${dot} inline-block`} />
-                    {label}
-                  </span>
                 ))}
               </div>
             </div>
@@ -272,10 +517,8 @@ export function ChatInterface() {
           <MessageList messages={messages} isLoading={isLoading} />
         )}
 
-        {/* Input */}
         <ChatInput onSend={handleSend} isLoading={isLoading} />
       </div>
     </div>
   );
 }
-
