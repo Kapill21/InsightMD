@@ -4,6 +4,7 @@ import { extractEMREntry, extractExportPayload } from '@/lib/ai/emr-extractor';
 import { buildExportPayloadFromEntry, buildSoapTextFromEntry } from '@/lib/emr/export-payload';
 import { sendToConfiguredEmr } from '@/lib/emr/send-export';
 import { tryBuildFastSoapExportPayload } from '@/lib/emr/fast-soap-parser';
+import { diagnosticModel } from '@/lib/ai/model';
 import {
   getSoapRequestContext,
   isSoapGenerationRequest,
@@ -44,12 +45,12 @@ export async function POST(request: Request) {
       );
     }
 
-    // Voice dictation uses the fast model (generateText / 4B) first — ~5x faster than
-    // generateObject and purpose-built for unstructured transcripts. Falls back to the
-    // thorough generateObject path only if this fails.
+    // Voice dictation uses generateText with the same reliable diagnosticModel — avoids
+    // the JSON schema overhead of generateObject while staying on the stable 27B model.
+    // Falls back to the full generateObject path only if this fails.
     if (sourceType === 'dictation') {
       try {
-        const extracted = await extractExportPayload(text);
+        const extracted = await extractExportPayload(text, diagnosticModel);
         const soapNoteText = [
           `Subjective: ${extracted.soapNote.subjective}`,
           `Objective: ${extracted.soapNote.objective}`,

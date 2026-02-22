@@ -1,4 +1,4 @@
-import { generateObject, generateText } from 'ai';
+import { generateObject, generateText, LanguageModel } from 'ai';
 import { z } from 'zod';
 import { diagnosticModel, fastModel } from './model';
 import { EMREntry, EMRSourceType } from '@/types/emr';
@@ -501,12 +501,15 @@ ${raw}`,
   }
 }
 
-export async function extractExportPayload(text: string): Promise<ExtractedExportPayload> {
+export async function extractExportPayload(
+  text: string,
+  model: LanguageModel = fastModel,
+): Promise<ExtractedExportPayload> {
   const today = new Date().toISOString().slice(0, 10);
   const heuristic = buildHeuristicPayload(text, today);
 
   const { text: raw } = await generateText({
-    model: fastModel,
+    model,
     temperature: 0.1,
     maxOutputTokens: 1200,
     prompt: `You are a clinical documentation specialist. Extract structured data from the clinical notes below and return ONLY one valid JSON object (no markdown, no prose).
