@@ -58,6 +58,13 @@ interface EmrExportApiResponse {
   };
 }
 
+type InputMode = 'triage' | 'speech-to-text';
+
+interface AutoExportRequestOptions {
+  forceGeneration?: boolean;
+  sourceType?: 'dictation' | 'interview' | 'document' | 'mixed';
+}
+
 interface ExportSummary {
   documentId?: string;
   encounterId?: string;
@@ -81,24 +88,24 @@ interface Suggestion {
 const SUGGESTION_POOL: Suggestion[] = [
   { icon: Activity,     label: 'Symptom onset',      text: 'I have a severe headache that started suddenly about 2 hours ago' },
   { icon: FlaskConical, label: 'Drug interaction',    text: 'Can I take ibuprofen with lisinopril and metformin?' },
-  { icon: Stethoscope,  label: 'Ongoing illness',     text: 'My throat has been sore for 3 days with a fever of 101°F' },
-  { icon: ShieldCheck,  label: 'Image analysis',      text: "I have a rash on my forearm — I'll attach a photo" },
+  { icon: Stethoscope,  label: 'Ongoing illness',     text: 'My throat has been sore for 3 days with a fever of 101 F' },
+  { icon: ShieldCheck,  label: 'Image analysis',      text: "I have a rash on my forearm - I'll attach a photo" },
   { icon: Activity,     label: 'Chest pain',          text: 'I have been having sharp chest pain on the left side for the past hour, worse when I breathe in' },
   { icon: FlaskConical, label: 'Medication check',    text: 'Is it safe to take warfarin with aspirin and omeprazole?' },
-  { icon: Stethoscope,  label: 'Pediatric fever',     text: 'My 4-year-old has had a fever of 103°F for 2 days with no other symptoms' },
-  { icon: ShieldCheck,  label: 'Wound assessment',    text: "I cut my hand on glass yesterday and the wound looks red and swollen today — I'll send a photo" },
+  { icon: Stethoscope,  label: 'Pediatric fever',     text: 'My 4-year-old has had a fever of 103 F for 2 days with no other symptoms' },
+  { icon: ShieldCheck,  label: 'Wound assessment',    text: "I cut my hand on glass yesterday and the wound looks red and swollen today - I'll send a photo" },
   { icon: FileText,     label: 'Discharge summary',   text: 'Please structure this discharge note: 68F admitted with acute exacerbation of COPD, treated with nebulizers and steroids, discharged on prednisone taper and increased Spiriva.' },
-  { icon: Activity,     label: 'Abdominal pain',      text: 'I have pain in my lower right abdomen that started last night — 7/10 severity, no fever yet' },
-  { icon: Stethoscope,  label: 'Chronic condition',   text: 'I have type 2 diabetes and my blood sugar has been running 250–300 despite taking metformin. What should I do?' },
+  { icon: Activity,     label: 'Abdominal pain',      text: 'I have pain in my lower right abdomen that started last night - 7/10 severity, no fever yet' },
+  { icon: Stethoscope,  label: 'Chronic condition',   text: 'I have type 2 diabetes and my blood sugar has been running 250-300 despite taking metformin. What should I do?' },
   { icon: FlaskConical, label: 'Antibiotic query',    text: 'What is the first-line antibiotic for a community-acquired pneumonia in an otherwise healthy adult?' },
   { icon: Activity,     label: 'Dizziness',           text: 'I have been feeling dizzy and lightheaded when I stand up, especially in the morning' },
-  { icon: Stethoscope,  label: 'Back pain',           text: 'I have had lower back pain for a week after lifting something heavy — no leg numbness or weakness' },
-  { icon: ShieldCheck,  label: 'Allergic reaction',   text: 'I took amoxicillin and developed hives within an hour — is this a penicillin allergy?' },
+  { icon: Stethoscope,  label: 'Back pain',           text: 'I have had lower back pain for a week after lifting something heavy - no leg numbness or weakness' },
+  { icon: ShieldCheck,  label: 'Allergic reaction',   text: 'I took amoxicillin and developed hives within an hour - is this a penicillin allergy?' },
   { icon: FileText,     label: 'SOAP note',           text: 'Patient is a 52-year-old male presenting with chest tightness and shortness of breath for 2 days. BP 145/92, HR 88, O2 sat 96%. History of HTN and T2DM. Please generate a SOAP note.' },
   { icon: Activity,     label: 'Shortness of breath', text: 'I have been short of breath climbing stairs for the past week, no chest pain or fever' },
-  { icon: FlaskConical, label: 'Statin side effects', text: 'I started atorvastatin 3 weeks ago and now have muscle aches in my thighs — should I stop?' },
-  { icon: Stethoscope,  label: 'UTI symptoms',        text: 'I have burning when I urinate and need to go very frequently — started yesterday' },
-  { icon: Activity,     label: 'Pediatric rash',      text: 'My 7-year-old has a red bumpy rash on both cheeks and a mild fever — started this morning' },
+  { icon: FlaskConical, label: 'Statin side effects', text: 'I started atorvastatin 3 weeks ago and now have muscle aches in my thighs - should I stop?' },
+  { icon: Stethoscope,  label: 'UTI symptoms',        text: 'I have burning when I urinate and need to go very frequently - started yesterday' },
+  { icon: Activity,     label: 'Pediatric rash',      text: 'My 7-year-old has a red bumpy rash on both cheeks and a mild fever - started this morning' },
 ];
 
 function pickRandom(arr: Suggestion[], count: number): Suggestion[] {
@@ -204,7 +211,8 @@ export function ChatInterface() {
   const [isManualEmrExporting, setIsManualEmrExporting] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [inputMode, setInputMode] = useState<'triage' | 'speech-to-text'>('triage');
+  const [newChatModePickerOpen, setNewChatModePickerOpen] = useState(false);
+  const [inputMode, setInputMode] = useState<InputMode>('triage');
   const userMenuRef = useRef<HTMLDivElement>(null);
   const hasSoapContext = useMemo(() => hasSoapContextInChat(messages), [messages]);
 
@@ -219,13 +227,21 @@ export function ChatInterface() {
   }, [setMessages]);
 
   const triggerAutoExport = useCallback(
-    (sourceText: string, appendSkippedFailureMessage = false) => {
+    (
+      sourceText: string,
+      appendSkippedFailureMessage = false,
+      options?: AutoExportRequestOptions,
+    ) => {
       void (async () => {
         try {
           const response = await fetch('/api/emr/auto-export', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: sourceText }),
+            body: JSON.stringify({
+              text: sourceText,
+              forceGeneration: options?.forceGeneration,
+              sourceType: options?.sourceType,
+            }),
           });
           const data = (await response.json()) as EmrExportApiResponse;
 
@@ -302,6 +318,19 @@ export function ChatInterface() {
   }, []);
 
   useEffect(() => {
+    if (!newChatModePickerOpen) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNewChatModePickerOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [newChatModePickerOpen]);
+
+  useEffect(() => {
     if (!mounted) return;
     if (messages.length === 0) {
       setSuggestions(pickRandom(SUGGESTION_POOL, 4));
@@ -327,7 +356,7 @@ export function ChatInterface() {
       .trim();
 
     if (!text) return 'New Consultation';
-    return text.length > 52 ? `${text.slice(0, 52)}…` : text;
+    return text.length > 52 ? `${text.slice(0, 52)}...` : text;
   };
 
   const createSessionId = () => `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -396,6 +425,56 @@ export function ChatInterface() {
 
   const sortedSessions = [...sessions].sort((a, b) => 
     new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+
+  const startNewConsultation = useCallback(
+    (mode: InputMode) => {
+      if (isLoading) return;
+
+      const freshId = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const now = new Date().toISOString();
+
+      setInputMode(mode);
+      setActiveChatIdState(freshId);
+      setMessages([]);
+      setEmrStatus(null);
+      setLastSoapText('');
+      setLastExportedSoapNote('');
+      processedMessageIdsRef.current.clear();
+      setNewChatModePickerOpen(false);
+      setMobileSidebarOpen(false);
+
+      if (user?.id) {
+        setSessions((prev) => [
+          {
+            id: freshId,
+            title: 'New Consultation',
+            updatedAt: now,
+            messages: [],
+          },
+          ...prev.filter((session) => session.id !== freshId),
+        ]);
+        return;
+      }
+
+      try {
+        localStorage.removeItem('insightmd_guest_messages');
+      } catch (storageError) {
+        console.error('Error clearing guest chat cache:', storageError);
+      }
+    },
+    [isLoading, setMessages, user?.id],
+  );
+
+  const openNewChatModePicker = useCallback(
+    (closeMobileSidebar = false) => {
+      if (isLoading) return;
+      setNewChatModePickerOpen(true);
+      if (closeMobileSidebar) {
+        setMobileSidebarOpen(false);
+      }
+    },
+    [isLoading],
   );
 
   // Load sessions (from Supabase if logged in, or localStorage if not)
@@ -518,19 +597,9 @@ export function ChatInterface() {
         parts: [{ type: 'text', text }],
       };
       setMessages((prev) => [...prev, userMessage]);
-
-      const speechToEmrPrompt = [
-        'Create a SOAP note and push to EMR.',
-        'This is clinician dictation or a patient interview transcript. Convert it into a structured EMR entry and export.',
-        'Extract key vitals, symptoms, and diagnoses. Map ICD-10 codes when identifiable.',
-        'Include suggested treatments in the plan and patient-friendly summary instructions.',
-        '',
-        text,
-      ].join('\n');
-
-      appendAssistantStatusMessage('⏳ Converting speech transcript into structured EMR entry and exporting...');
-      setLastSoapText(speechToEmrPrompt);
-      triggerAutoExport(speechToEmrPrompt, true);
+      appendAssistantStatusMessage('Converting speech transcript into structured EMR entry and exporting...');
+      setLastSoapText(text);
+      triggerAutoExport(text, true, { forceGeneration: true, sourceType: 'dictation' });
       return;
     }
 
@@ -594,8 +663,8 @@ export function ChatInterface() {
         return;
       }
 
-      // Show immediate feedback — AI extraction can take 15–30 s.
-      appendAssistantStatusMessage('⏳ Generating SOAP note and exporting to EMR...');
+      // Show immediate feedback - AI extraction can take 15-30 s.
+      appendAssistantStatusMessage('Generating SOAP note and exporting to EMR...');
       setLastSoapText(exportSourceText);
       triggerAutoExport(exportSourceText, true);
       return;
@@ -666,7 +735,7 @@ export function ChatInterface() {
         {
           type: 'text',
           text:
-            'Featherless model quota is currently exhausted, so live AI generation is temporarily unavailable. I can still help with a safe fallback: share age, key symptoms, duration, severity (1–10), medications, allergies, and red flags (chest pain, shortness of breath, confusion, severe bleeding). I will provide structured triage guidance while quota is restored.',
+            'Featherless model quota is currently exhausted, so live AI generation is temporarily unavailable. I can still help with a safe fallback: share age, key symptoms, duration, severity (1-10), medications, allergies, and red flags (chest pain, shortness of breath, confusion, severe bleeding). I will provide structured triage guidance while quota is restored.',
         },
       ],
     };
@@ -702,7 +771,7 @@ export function ChatInterface() {
     if (soapText.length > 100 && looksLikeSoapPayload(soapText) && soapText !== lastExportedSoapNote) {
       processedMessageIdsRef.current.add(lastMessage.id);
       setLastSoapText(soapText);
-      appendAssistantStatusMessage('✅ SOAP note generated. Automatically exporting to EMR...');
+      appendAssistantStatusMessage('SOAP note generated. Automatically exporting to EMR...');
       triggerAutoExport(soapText, false);
     }
   }, [messages, isLoading, lastSoapText, lastExportedSoapNote, appendAssistantStatusMessage, triggerAutoExport]);
@@ -720,6 +789,65 @@ export function ChatInterface() {
         />
       )}
 
+      {newChatModePickerOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+          onClick={() => setNewChatModePickerOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-popover p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-base font-semibold text-popover-foreground">Start New Consultation</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Choose a mode for the new chat.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewChatModePickerOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                title="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => startNewConsultation('triage')}
+                className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-3 text-left hover:border-primary/40 hover:bg-accent/40 transition-colors"
+              >
+                <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+                  <Activity size={15} className="text-primary" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Symptom Triage</p>
+                  <p className="text-[11px] text-muted-foreground">Clinical triage and differential support</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => startNewConsultation('speech-to-text')}
+                className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-3 text-left hover:border-primary/40 hover:bg-accent/40 transition-colors"
+              >
+                <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+                  <Mic size={15} className="text-primary" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Speech to Text</p>
+                  <p className="text-[11px] text-muted-foreground">Dictation to structured EMR export</p>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile sidebar drawer */}
       <aside
         className={`fixed inset-y-0 left-0 z-50 w-72 transform transition-transform duration-300 ease-in-out lg:hidden mobile-sidebar ${
@@ -728,7 +856,13 @@ export function ChatInterface() {
       >
         <div className="flex flex-col h-full premium-sidebar">
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-            <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openNewChatModePicker(true)}
+              disabled={isLoading}
+              className="flex items-center gap-2 rounded-lg px-1 py-1 text-left hover:bg-accent/40 transition-colors disabled:opacity-50"
+              title="Start a new consultation"
+            >
               <div className="w-8 h-8 rounded-lg icon-bg-purple flex items-center justify-center">
                 <Home size={16} className="text-purple-400" />
               </div>
@@ -736,7 +870,7 @@ export function ChatInterface() {
                 <p className="text-sm font-semibold tracking-tight text-sidebar-foreground">InsightMD</p>
                 <p className="text-[10px] text-muted-foreground leading-none mt-0.5">Clinical Assistant</p>
               </div>
-            </div>
+            </button>
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(false)}
@@ -843,7 +977,13 @@ export function ChatInterface() {
 
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex flex-col w-72 shrink-0 premium-sidebar">
-        <div className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-border">
+        <button
+          type="button"
+          onClick={() => openNewChatModePicker()}
+          disabled={isLoading}
+          className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-border text-left hover:bg-accent/30 transition-colors disabled:opacity-50"
+          title="Start a new consultation"
+        >
           <div className="w-8 h-8 rounded-lg icon-bg-purple flex items-center justify-center">
             <Home size={16} className="text-purple-400" />
           </div>
@@ -851,7 +991,7 @@ export function ChatInterface() {
             <p className="text-sm font-semibold tracking-tight text-sidebar-foreground">InsightMD</p>
             <p className="text-[10px] text-muted-foreground leading-none mt-0.5">Clinical Assistant</p>
           </div>
-        </div>
+        </button>
 
         <div className="px-3 py-4">
           <button
@@ -957,12 +1097,18 @@ export function ChatInterface() {
             </button>
             
             {/* Mobile logo */}
-            <div className="flex lg:hidden items-center gap-1.5 rounded-lg px-1.5 py-1">
+            <button
+              type="button"
+              onClick={() => openNewChatModePicker()}
+              disabled={isLoading}
+              className="flex lg:hidden items-center gap-1.5 rounded-lg px-1.5 py-1 hover:bg-accent/40 transition-colors disabled:opacity-50"
+              title="Start a new consultation"
+            >
               <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
                 <Home size={14} className="text-purple-400" />
               </div>
               <span className="text-sm font-semibold text-foreground hidden sm:inline">InsightMD</span>
-            </div>
+            </button>
 
             <div className="hidden lg:flex items-center gap-2 text-sm text-muted-foreground">
               <span className="text-foreground font-medium">
@@ -1149,16 +1295,16 @@ export function ChatInterface() {
               ) : (
                 <div className="rounded-xl border border-border bg-card/50 px-4 py-5 text-sm text-muted-foreground leading-relaxed text-center space-y-1.5">
                   <p className="font-medium text-foreground/90">Speech-to-Text capacities</p>
-                  <p className="sm:hidden">• Dictation/interviews → structured EMR entries.</p>
-                  <p className="hidden sm:block">• Convert clinician dictation or patient interviews into structured EMR entries.</p>
-                  <p className="sm:hidden">• Summarize key vitals, symptoms, diagnoses.</p>
-                  <p className="hidden sm:block">• AI-powered summarization of key vitals, symptoms, and diagnoses.</p>
-                  <p className="sm:hidden">• ICD mapping + treatment suggestions.</p>
-                  <p className="hidden sm:block">• ICD code mapping with suggested treatment planning.</p>
-                  <p className="sm:hidden">• Patient-friendly recovery instructions.</p>
-                  <p className="hidden sm:block">• Patient-friendly summary generation for clear instructions.</p>
-                  <p className="sm:hidden">• Export-ready integration for existing EMRs.</p>
-                  <p className="hidden sm:block">• Integration with existing EMRs through export-ready payloads.</p>
+                  <p className="sm:hidden">- Dictation/interviews -&gt; structured EMR entries.</p>
+                  <p className="hidden sm:block">- Convert clinician dictation or patient interviews into structured EMR entries.</p>
+                  <p className="sm:hidden">- Summarize key vitals, symptoms, diagnoses.</p>
+                  <p className="hidden sm:block">- AI-powered summarization of key vitals, symptoms, and diagnoses.</p>
+                  <p className="sm:hidden">- ICD mapping + treatment suggestions.</p>
+                  <p className="hidden sm:block">- ICD code mapping with suggested treatment planning.</p>
+                  <p className="sm:hidden">- Patient-friendly recovery instructions.</p>
+                  <p className="hidden sm:block">- Patient-friendly summary generation for clear instructions.</p>
+                  <p className="sm:hidden">- Export-ready integration for existing EMRs.</p>
+                  <p className="hidden sm:block">- Integration with existing EMRs through export-ready payloads.</p>
                 </div>
               )}
             </div>
@@ -1172,4 +1318,5 @@ export function ChatInterface() {
     </div>
   );
 }
+
 

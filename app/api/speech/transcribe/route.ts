@@ -80,7 +80,7 @@ export async function POST(request: Request) {
     const endpoint =
       process.env.HF_ASR_URL ??
       process.env.HUGGINGFACE_ASR_URL ??
-      `https://api-inference.huggingface.co/models/${modelPath(modelId)}`;
+      `https://router.huggingface.co/hf-inference/models/${modelPath(modelId)}`;
     const audio = new Uint8Array(await file.arrayBuffer());
 
     const response = await fetch(endpoint, {

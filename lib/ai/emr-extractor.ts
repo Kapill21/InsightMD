@@ -6,7 +6,7 @@ import { EMREntry, EMRSourceType } from '@/types/emr';
 const VitalSignsSchema = z.object({
   bloodPressure: z.string().optional().describe('e.g. "120/80 mmHg"'),
   heartRate: z.string().optional().describe('e.g. "72 bpm"'),
-  temperature: z.string().optional().describe('e.g. "98.6°F"'),
+  temperature: z.string().optional().describe('e.g. "98.6 F"'),
   respiratoryRate: z.string().optional().describe('e.g. "16/min"'),
   oxygenSaturation: z.string().optional().describe('e.g. "98%"'),
   weight: z.string().optional(),
@@ -124,8 +124,8 @@ Notes:
 - Text may include a "Patient Information" or "Patient Encounter Details" header followed by bullet points; capture demographic fields (name, age, sex, DOB, MRN) wherever they appear.
 
 Rules:
-- Only extract what is explicitly stated — do not infer or fabricate data
-- Preserve original values verbatim (e.g., "BP 130/85" → bloodPressure: "130/85 mmHg")
+- Only extract what is explicitly stated - do not infer or fabricate data
+- Preserve original values verbatim (e.g., "BP 130/85" -> bloodPressure: "130/85 mmHg")
 - For diagnoses: type='primary' for main diagnosis, 'differential' for alternatives, 'secondary' for comorbidities
 - Set confidence: 'high' if all SOAP sections present, 'medium' if partial, 'low' if minimal clinical info
 - Set extractedAt to current ISO timestamp`,
@@ -158,14 +158,358 @@ export type ExtractedExportPayload = {
   keyObservations: Array<{ display: string; value: string | number; unit?: string }>;
 };
 
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function asString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeDate(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const match = value.match(/\d{4}-\d{2}-\d{2}/);
+  return match?.[0];
+}
+
+function normalizeGender(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const normalized = value.toLowerCase();
+  if (normalized === 'male' || normalized === 'female' || normalized === 'other') {
+    return normalized;
+  }
+  if (normalized === 'unknown') {
+    return 'unknown';
+  }
+  return undefined;
+}
+
+function normalizeJsonCandidate(input: string): string {
+  return input
+    .trim()
+    .replace(/^\uFEFF/, '')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/^\s*json\s*/i, '')
+    .replace(/,\s*([}\]])/g, '$1');
+}
+
+function closeOpenJsonDelimiters(input: string): string {
+  const stack: Array<'{' | '['> = [];
+  let inString = false;
+  let escaping = false;
+
+  for (const char of input) {
+    if (inString) {
+      if (escaping) {
+        escaping = false;
+        continue;
+      }
+      if (char === '\\') {
+        escaping = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === '{' || char === '[') {
+      stack.push(char);
+      continue;
+    }
+
+    if (char === '}') {
+      if (stack.at(-1) === '{') stack.pop();
+      continue;
+    }
+
+    if (char === ']') {
+      if (stack.at(-1) === '[') stack.pop();
+    }
+  }
+
+  const suffix = stack
+    .reverse()
+    .map((char) => (char === '{' ? '}' : ']'))
+    .join('');
+
+  return `${input}${suffix}`;
+}
+
+function extractBalancedJsonObject(raw: string): string | undefined {
+  const start = raw.indexOf('{');
+  if (start === -1) return undefined;
+
+  let depth = 0;
+  let inString = false;
+  let escaping = false;
+
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+
+    if (inString) {
+      if (escaping) {
+        escaping = false;
+        continue;
+      }
+      if (char === '\\') {
+        escaping = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === '{') {
+      depth += 1;
+      continue;
+    }
+
+    if (char === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return raw.slice(start, index + 1).trim();
+      }
+    }
+  }
+
+  // Truncated response: return from first "{" and let delimiter repair attempt closure.
+  return raw.slice(start).trim();
+}
+
+function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
+  const normalized = normalizeJsonCandidate(candidate);
+  const attempts = [normalized, closeOpenJsonDelimiters(normalized)];
+
+  for (const attempt of attempts) {
+    try {
+      const parsed = JSON.parse(attempt);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Continue to next parse strategy.
+    }
+  }
+
+  return null;
+}
+
+function parseGeneratedPayload(raw: string): Record<string, unknown> | null {
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim();
+  const balanced = extractBalancedJsonObject(raw);
+  const candidates = [fenced, balanced, raw.trim()].filter((value): value is string => Boolean(value));
+  const seen = new Set<string>();
+
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    const parsed = tryParseJsonObject(candidate);
+    if (parsed) return parsed;
+  }
+
+  return null;
+}
+
+function pickSentence(sentences: string[], pattern: RegExp): string | undefined {
+  return sentences.find((sentence) => pattern.test(sentence));
+}
+
+function extractConditionsFromText(text: string): Array<{ display: string; code?: string }> {
+  const conditions: Array<{ display: string; code?: string }> = [];
+
+  const assessmentMatch = text.match(/\bassessment\s*(?:is|:)\s*([^.;\n]+)/i)?.[1];
+  if (assessmentMatch) {
+    conditions.push({ display: assessmentMatch.trim() });
+  }
+
+  const diagnosisMatch = text.match(/\bdiagnos(?:is|es)\s*(?:is|are|:)\s*([^.;\n]+)/i)?.[1];
+  if (diagnosisMatch) {
+    diagnosisMatch
+      .split(/,\s*| and /i)
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .forEach((display) => conditions.push({ display }));
+  }
+
+  const unique = new Set<string>();
+  return conditions.filter((condition) => {
+    const key = condition.display.toLowerCase();
+    if (unique.has(key)) return false;
+    unique.add(key);
+    return true;
+  });
+}
+
+function extractObservationsFromText(
+  text: string,
+): Array<{ display: string; value: string | number; unit?: string }> {
+  const observations: Array<{ display: string; value: string | number; unit?: string }> = [];
+
+  const bloodPressure = text.match(/(?:\bbp\b|blood pressure)\s*[:=]?\s*(\d{2,3}\s*\/\s*\d{2,3})/i)?.[1];
+  if (bloodPressure) {
+    observations.push({
+      display: 'Blood Pressure',
+      value: bloodPressure.replace(/\s+/g, ''),
+      unit: 'mmHg',
+    });
+  }
+
+  const heartRate = text.match(/(?:\bhr\b|heart rate|pulse)\s*[:=]?\s*(\d{2,3})\b/i)?.[1];
+  if (heartRate) {
+    observations.push({ display: 'Heart Rate', value: Number(heartRate), unit: 'bpm' });
+  }
+
+  const respiratoryRate = text.match(/(?:\brr\b|respiratory rate)\s*[:=]?\s*(\d{1,2})\b/i)?.[1];
+  if (respiratoryRate) {
+    observations.push({
+      display: 'Respiratory Rate',
+      value: Number(respiratoryRate),
+      unit: '/min',
+    });
+  }
+
+  const temperature = text.match(/(?:\btemp\b|temperature)\s*[:=]?\s*(\d{2}(?:\.\d+)?)\s*°?\s*([CF])?/i);
+  if (temperature?.[1]) {
+    observations.push({
+      display: 'Temperature',
+      value: temperature[1],
+      unit: temperature[2] ? `°${temperature[2].toUpperCase()}` : undefined,
+    });
+  }
+
+  const oxygen = text.match(/(?:\bo2\s*sat\b|oxygen saturation|spo2)\s*[:=]?\s*(\d{2,3})\s*%?/i)?.[1];
+  if (oxygen) {
+    observations.push({ display: 'Oxygen Saturation', value: Number(oxygen), unit: '%' });
+  }
+
+  const weight = text.match(/\bweight\s*[:=]?\s*(\d{2,3}(?:\.\d+)?)\s*kg\b/i)?.[1];
+  if (weight) {
+    observations.push({ display: 'Weight', value: Number(weight), unit: 'kg' });
+  }
+
+  return observations;
+}
+
+function buildHeuristicPayload(text: string, today: string): ExtractedExportPayload {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  const sentences = compact.split(/(?<=[.!?])\s+/).filter(Boolean);
+
+  const patientName =
+    text.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\s+is\s+(?:an?\s+)?\d{1,3}-year-old\b/)?.[1] ??
+    text.match(/\bpatient(?:\s+name)?\s*[:=]\s*([A-Za-z][A-Za-z\s'.-]{2,80})/i)?.[1]?.trim();
+  const patientGender = normalizeGender(
+    text.match(/\b(male|female|other|unknown)\b/i)?.[1] ?? undefined,
+  );
+  const birthDate = normalizeDate(
+    text.match(/\b(?:dob|date of birth|birth date)\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b/i)?.[1],
+  );
+  const externalId = asString(text.match(/\bmrn\s*[:=]?\s*([A-Za-z0-9._-]+)/i)?.[1]);
+
+  const subjective =
+    [sentences[0], sentences[1]].filter(Boolean).join(' ').trim() || compact.slice(0, 280);
+  const objective =
+    pickSentence(
+      sentences,
+      /\b(vitals?|exam|auscultation|x-?ray|imaging|lab|oxygen|bp|heart rate|temperature)\b/i,
+    ) ?? '';
+  const assessment =
+    pickSentence(sentences, /\b(assessment|impression|diagnos(?:is|es)|likely|consistent with)\b/i) ??
+    '';
+  const plan =
+    pickSentence(sentences, /\b(plan|started|prescribed|advised|follow[- ]?up|treat(?:ed|ment))\b/i) ??
+    '';
+
+  const reason =
+    text.match(/\bpresented with\s+([^.;\n]+)/i)?.[1]?.trim() ??
+    sentences[0]?.slice(0, 120) ??
+    undefined;
+
+  const conditions = extractConditionsFromText(text);
+  const keyObservations = extractObservationsFromText(text);
+
+  return {
+    patient: {
+      name: patientName ? patientName.trim() : undefined,
+      externalId,
+      gender: patientGender,
+      birthDate,
+    },
+    encounter: {
+      reason,
+      startedAt: today,
+      endedAt: today,
+      classCode: 'AMB',
+    },
+    conditions,
+    keyObservations,
+    soapNote: {
+      subjective,
+      objective,
+      assessment,
+      plan,
+    },
+    transcript: compact.slice(0, 500),
+  };
+}
+
+async function repairGeneratedPayload(raw: string): Promise<Record<string, unknown> | null> {
+  try {
+    const { text: repairedRaw } = await generateText({
+      model: fastModel,
+      temperature: 0,
+      maxOutputTokens: 1200,
+      prompt: `Repair the malformed output below into a single valid JSON object.
+
+Return only JSON. Do not use markdown fences.
+If unknown, set nullable values to null.
+
+Expected shape:
+{
+  "patient": { "name": "...", "externalId": "...", "gender": "male|female|other|unknown", "birthDate": "YYYY-MM-DD" },
+  "encounter": { "reason": "...", "startedAt": "YYYY-MM-DD", "endedAt": "YYYY-MM-DD", "classCode": "AMB" },
+  "conditions": [{ "display": "condition name", "code": "ICD-10 code if known" }],
+  "keyObservations": [{ "display": "label", "value": "value", "unit": "unit" }],
+  "soapNote": { "subjective": "...", "objective": "...", "assessment": "...", "plan": "..." },
+  "transcript": "brief summary"
+}
+
+Malformed output:
+${raw}`,
+    });
+
+    return parseGeneratedPayload(repairedRaw);
+  } catch {
+    return null;
+  }
+}
+
 export async function extractExportPayload(text: string): Promise<ExtractedExportPayload> {
   const today = new Date().toISOString().slice(0, 10);
+  const heuristic = buildHeuristicPayload(text, today);
 
   const { text: raw } = await generateText({
     model: fastModel,
     temperature: 0.1,
-    maxOutputTokens: 800,
-    prompt: `You are a clinical documentation specialist. Extract structured data from the clinical notes below and return ONLY a valid JSON object — no markdown, no extra text.
+    maxOutputTokens: 1200,
+    prompt: `You are a clinical documentation specialist. Extract structured data from the clinical notes below and return ONLY one valid JSON object (no markdown, no prose).
 
 Required JSON format:
 {
@@ -183,49 +527,85 @@ Required JSON format:
 }
 
 Rules:
-- Only extract explicitly stated data — do not invent values
+- Only extract explicitly stated data; do not invent values
 - Use null for missing optional fields, omit required sections only if truly absent
 - birthDate must be YYYY-MM-DD or omitted
 - Conditions: include ICD-10 code when inferable from standard diagnoses
 - keyObservations: include vitals (BP, HR, temp, O2 sat, weight) and any lab values
+- Keep JSON concise: each long text field <= 320 characters
 
 Clinical notes:
 ${text}`,
   });
 
-  // Extract the JSON block from the model response (handles markdown fences)
-  const jsonMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/) ?? raw.match(/(\{[\s\S]*\})/);
-  const jsonStr = jsonMatch?.[1] ?? raw.trim();
-  const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+  const parsed = parseGeneratedPayload(raw) ?? (await repairGeneratedPayload(raw));
+  if (!parsed) {
+    return heuristic;
+  }
 
-  const patient = (parsed.patient ?? {}) as Record<string, string>;
-  const encounter = (parsed.encounter ?? {}) as Record<string, string>;
-  const conditions = (parsed.conditions ?? []) as Array<{ display: string; code?: string }>;
-  const keyObservations = (parsed.keyObservations ?? []) as Array<{ display: string; value: string | number; unit?: string }>;
-  const soapNote = (parsed.soapNote ?? {}) as Record<string, string>;
-  const transcript = typeof parsed.transcript === 'string' ? parsed.transcript : text.slice(0, 500);
+  const patient = asObject(parsed.patient);
+  const encounter = asObject(parsed.encounter);
+  const soapNote = asObject(parsed.soapNote);
+
+  const conditions: Array<{ display: string; code?: string }> = [];
+  if (Array.isArray(parsed.conditions)) {
+    for (const item of parsed.conditions) {
+      const condition = asObject(item);
+      const display = asString(condition?.display);
+      if (!display) continue;
+
+      const normalized = { display } as { display: string; code?: string };
+      const code = asString(condition?.code);
+      if (code) normalized.code = code;
+      conditions.push(normalized);
+    }
+  }
+
+  const keyObservations: Array<{ display: string; value: string | number; unit?: string }> = [];
+  if (Array.isArray(parsed.keyObservations)) {
+    for (const item of parsed.keyObservations) {
+      const observation = asObject(item);
+      const display = asString(observation?.display);
+      const rawValue = observation?.value;
+      if (!display || (typeof rawValue !== 'string' && typeof rawValue !== 'number')) {
+        continue;
+      }
+
+      const value = typeof rawValue === 'string' ? rawValue.trim() : rawValue;
+      if (value === '') continue;
+
+      const normalized = {
+        display,
+        value,
+      } as { display: string; value: string | number; unit?: string };
+      const unit = asString(observation?.unit);
+      if (unit) normalized.unit = unit;
+      keyObservations.push(normalized);
+    }
+  }
 
   return {
     patient: {
-      name: patient.name || undefined,
-      externalId: patient.externalId || undefined,
-      gender: patient.gender || undefined,
-      birthDate: patient.birthDate || undefined,
+      name: asString(patient?.name) ?? heuristic.patient.name,
+      externalId: asString(patient?.externalId) ?? heuristic.patient.externalId,
+      gender: normalizeGender(asString(patient?.gender)) ?? heuristic.patient.gender,
+      birthDate: normalizeDate(asString(patient?.birthDate)) ?? heuristic.patient.birthDate,
     },
     encounter: {
-      reason: encounter.reason || undefined,
-      startedAt: encounter.startedAt || today,
-      endedAt: encounter.endedAt || today,
-      classCode: encounter.classCode || 'AMB',
+      reason: asString(encounter?.reason) ?? heuristic.encounter.reason,
+      startedAt: normalizeDate(asString(encounter?.startedAt)) ?? heuristic.encounter.startedAt,
+      endedAt: normalizeDate(asString(encounter?.endedAt)) ?? heuristic.encounter.endedAt,
+      classCode: asString(encounter?.classCode) ?? heuristic.encounter.classCode,
     },
-    conditions: conditions.filter((c) => c?.display),
-    keyObservations: keyObservations.filter((o) => o?.display && o?.value != null),
+    conditions: conditions.length > 0 ? conditions : heuristic.conditions,
+    keyObservations: keyObservations.length > 0 ? keyObservations : heuristic.keyObservations,
     soapNote: {
-      subjective: soapNote.subjective ?? '',
-      objective: soapNote.objective ?? '',
-      assessment: soapNote.assessment ?? '',
-      plan: soapNote.plan ?? '',
+      subjective: asString(soapNote?.subjective) ?? heuristic.soapNote.subjective,
+      objective: asString(soapNote?.objective) ?? heuristic.soapNote.objective,
+      assessment: asString(soapNote?.assessment) ?? heuristic.soapNote.assessment,
+      plan: asString(soapNote?.plan) ?? heuristic.soapNote.plan,
     },
-    transcript,
+    transcript: asString(parsed.transcript) ?? heuristic.transcript,
   };
 }
+

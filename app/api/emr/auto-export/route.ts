@@ -12,6 +12,8 @@ import {
 
 const autoExportSchema = z.object({
   text: z.string().min(1),
+  forceGeneration: z.boolean().optional(),
+  sourceType: z.enum(['dictation', 'interview', 'document', 'mixed']).optional(),
 });
 
 export async function POST(request: Request) {
@@ -20,10 +22,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { text } = parsed.data;
+  const { text, forceGeneration = false, sourceType = 'mixed' } = parsed.data;
 
   try {
-    const isGenerationRequest = isSoapGenerationRequest(text);
+    const isGenerationRequest = forceGeneration || isSoapGenerationRequest(text);
     const isStructuredSoapPayload = looksLikeSoapPayload(text);
 
     if (!isGenerationRequest && !isStructuredSoapPayload) {
@@ -33,7 +35,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const fastResult = tryBuildFastSoapExportPayload(text);
+    const fastResult = forceGeneration ? null : tryBuildFastSoapExportPayload(text);
     if (fastResult) {
       const result = await sendToConfiguredEmr(fastResult.payload);
       return NextResponse.json(
@@ -42,8 +44,22 @@ export async function POST(request: Request) {
       );
     }
 
-    // Generation request (free-form notes): use generateText-based extractor which
-    // works with providers that don't support generateObject / JSON schema mode.
+    // Primary extraction path: mirror normal SOAP->EMR conversion by using
+    // generateObject extraction and shared export-payload builder.
+    try {
+      const entry = await extractEMREntry(text, sourceType);
+      const payload = buildExportPayloadFromEntry(entry);
+      const soapNoteText = buildSoapTextFromEntry(entry);
+      const result = await sendToConfiguredEmr(payload);
+      return NextResponse.json(
+        { ...result.body, soapNoteText, extractionMode: 'generate-object' },
+        { status: result.status },
+      );
+    } catch (objectErr) {
+      console.error('[auto-export] generateObject extraction failed:', objectErr);
+    }
+
+    // Fallback extraction path for generation-style requests when JSON mode is unavailable.
     if (isGenerationRequest) {
       try {
         const extracted = await extractExportPayload(text);
@@ -61,21 +77,16 @@ export async function POST(request: Request) {
           patient: extracted.patient,
           encounter: extracted.encounter,
         });
-        return NextResponse.json({ ...result.body, soapNoteText }, { status: result.status });
+        return NextResponse.json(
+          { ...result.body, soapNoteText, extractionMode: 'generate-text' },
+          { status: result.status },
+        );
       } catch (genErr) {
         console.error('[auto-export] generateText extraction failed:', genErr);
-        // Fall through to structured SOAP path or hard fallback below.
       }
     }
 
-    // Structured SOAP payload path: try generateObject-based extraction first.
     try {
-      const entry = await extractEMREntry(text, 'mixed');
-      const payload = buildExportPayloadFromEntry(entry);
-      const soapNoteText = buildSoapTextFromEntry(entry);
-      const result = await sendToConfiguredEmr(payload);
-      return NextResponse.json({ ...result.body, soapNoteText }, { status: result.status });
-    } catch {
       // Last resort: send the raw text as the SOAP note with whatever demographics
       // the regex parser can pull out.
       const context = getSoapRequestContext(text);
@@ -95,9 +106,19 @@ export async function POST(request: Request) {
         },
       });
 
+      return NextResponse.json({
+        ...fallbackResult.body,
+        soapNoteText: text,
+        extractionMode: 'raw-fallback',
+      }, { status: fallbackResult.status });
+    } catch (fallbackError) {
       return NextResponse.json(
-        { ...fallbackResult.body, soapNoteText: text },
-        { status: fallbackResult.status },
+        {
+          ok: false,
+          error:
+            fallbackError instanceof Error ? fallbackError.message : 'Auto export fallback failed.',
+        },
+        { status: 500 },
       );
     }
   } catch (error) {
