@@ -164,7 +164,7 @@ export async function extractExportPayload(text: string): Promise<ExtractedExpor
   const { text: raw } = await generateText({
     model: fastModel,
     temperature: 0.1,
-    maxTokens: 800,
+    maxOutputTokens: 800,
     prompt: `You are a clinical documentation specialist. Extract structured data from the clinical notes below and return ONLY a valid JSON object — no markdown, no extra text.
 
 Required JSON format:
