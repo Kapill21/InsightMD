@@ -17,7 +17,7 @@ import {
   Loader2,
   LogOut,
   Menu,
-  MessageSquarePlus,
+  Mic,
   Moon,
   Send,
   Settings,
@@ -40,6 +40,7 @@ import { compressImages, createFileList } from '@/lib/utils/image-compression';
 
 const CHAT_SESSIONS_KEY = 'insightmd.chat.sessions.v1';
 const ACTIVE_CHAT_ID_KEY = 'insightmd.chat.active.v1';
+const INPUT_MODE_KEY = 'insightmd.chat.input-mode.v1';
 
 interface EmrExportApiResponse {
   ok?: boolean;
@@ -203,6 +204,7 @@ export function ChatInterface() {
   const [isManualEmrExporting, setIsManualEmrExporting] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [inputMode, setInputMode] = useState<'triage' | 'speech-to-text'>('triage');
   const userMenuRef = useRef<HTMLDivElement>(null);
   const hasSoapContext = useMemo(() => hasSoapContextInChat(messages), [messages]);
 
@@ -268,7 +270,26 @@ export function ChatInterface() {
 
   useEffect(() => {
     setMounted(true);
+
+    try {
+      const savedInputMode = localStorage.getItem(INPUT_MODE_KEY);
+      if (savedInputMode === 'triage' || savedInputMode === 'speech-to-text') {
+        setInputMode(savedInputMode);
+      }
+    } catch (error) {
+      console.error('Error reading input mode preference:', error);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+
+    try {
+      localStorage.setItem(INPUT_MODE_KEY, inputMode);
+    } catch (error) {
+      console.error('Error saving input mode preference:', error);
+    }
+  }, [inputMode, mounted]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -313,15 +334,6 @@ export function ChatInterface() {
 
   const setActiveChatId = (id: string) => {
     setActiveChatIdState(id);
-  };
-
-  const startNewChat = () => {
-    if (isLoading) return;
-    const newId = createSessionId();
-    setActiveChatId(newId);
-    setMessages([]);
-    setLastSoapText('');
-    setLastExportedSoapNote('');
   };
 
   const switchToChat = async (chatId: string) => {
@@ -497,6 +509,29 @@ export function ChatInterface() {
     if (!activeChatId) {
       const newId = createSessionId();
       setActiveChatId(newId);
+    }
+
+    if (inputMode === 'speech-to-text' && text && (!files || files.length === 0)) {
+      const userMessage: UIMessage = {
+        id: `user-dictation-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        parts: [{ type: 'text', text }],
+      };
+      setMessages((prev) => [...prev, userMessage]);
+
+      const speechToEmrPrompt = [
+        'Create a SOAP note and push to EMR.',
+        'This is clinician dictation or a patient interview transcript. Convert it into a structured EMR entry and export.',
+        'Extract key vitals, symptoms, and diagnoses. Map ICD-10 codes when identifiable.',
+        'Include suggested treatments in the plan and patient-friendly summary instructions.',
+        '',
+        text,
+      ].join('\n');
+
+      appendAssistantStatusMessage('⏳ Converting speech transcript into structured EMR entry and exporting...');
+      setLastSoapText(speechToEmrPrompt);
+      triggerAutoExport(speechToEmrPrompt, true);
+      return;
     }
 
     // Compress images before sending to prevent "Request body too large" errors
@@ -711,29 +746,31 @@ export function ChatInterface() {
             </button>
           </div>
 
-          <div className="px-3 pt-3">
+          <div className="px-3 py-4">
             <button
               type="button"
-              onClick={() => {
-                startNewChat();
-                setMobileSidebarOpen(false);
-              }}
-              disabled={isLoading}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-border bg-card hover:bg-accent active:scale-[0.99] transition-all text-left cursor-pointer disabled:opacity-50"
-              title="Start new chat"
+              onClick={() => setInputMode('triage')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border-l-2 transition-colors ${
+                inputMode === 'triage'
+                  ? 'bg-primary/10 border-primary text-sidebar-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-accent/40'
+              }`}
             >
-              <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
-                <MessageSquarePlus size={14} className="text-purple-400" />
-              </div>
-              <span className="text-sm font-medium text-sidebar-foreground">New Chat</span>
+              <Activity size={15} className={inputMode === 'triage' ? 'text-primary' : 'text-muted-foreground'} />
+              <span className="text-sm font-medium">Symptom Triage</span>
             </button>
-          </div>
-
-          <div className="px-3 py-4">
-            <div className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-primary/10 border-l-2 border-primary">
-              <Activity size={15} className="text-primary" />
-              <span className="text-sm font-medium text-sidebar-foreground">Symptom Triage</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setInputMode('speech-to-text')}
+              className={`mt-2 w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border-l-2 transition-colors ${
+                inputMode === 'speech-to-text'
+                  ? 'bg-primary/10 border-primary text-sidebar-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-accent/40'
+              }`}
+            >
+              <Mic size={15} className={inputMode === 'speech-to-text' ? 'text-primary' : 'text-muted-foreground'} />
+              <span className="text-sm font-medium">Speech to Text Engine</span>
+            </button>
           </div>
 
           <div className="sidebar-glow-separator" />
@@ -806,12 +843,7 @@ export function ChatInterface() {
 
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex flex-col w-72 shrink-0 premium-sidebar">
-        <button
-          type="button"
-          onClick={startNewChat}
-          className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-border hover:bg-accent active:scale-[0.99] transition-all text-left cursor-pointer"
-          title="Start new chat"
-        >
+        <div className="w-full flex items-center gap-2.5 px-5 py-4 border-b border-border">
           <div className="w-8 h-8 rounded-lg icon-bg-purple flex items-center justify-center">
             <Home size={16} className="text-purple-400" />
           </div>
@@ -819,28 +851,33 @@ export function ChatInterface() {
             <p className="text-sm font-semibold tracking-tight text-sidebar-foreground">InsightMD</p>
             <p className="text-[10px] text-muted-foreground leading-none mt-0.5">Clinical Assistant</p>
           </div>
-        </button>
-
-        <div className="px-3 pt-3">
-          <button
-            type="button"
-            onClick={startNewChat}
-            disabled={isLoading}
-            className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-border bg-card hover:bg-accent active:scale-[0.99] transition-all text-left cursor-pointer disabled:opacity-50"
-            title="Start new chat"
-          >
-            <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
-              <MessageSquarePlus size={14} className="text-purple-400" />
-            </div>
-            <span className="text-sm font-medium text-sidebar-foreground">New Chat</span>
-          </button>
         </div>
 
         <div className="px-3 py-4">
-          <div className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-primary/10 border-l-2 border-primary">
-            <Activity size={15} className="text-primary" />
-            <span className="text-sm font-medium text-sidebar-foreground">Symptom Triage</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setInputMode('triage')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border-l-2 transition-colors ${
+              inputMode === 'triage'
+                ? 'bg-primary/10 border-primary text-sidebar-foreground'
+                : 'border-transparent text-muted-foreground hover:bg-accent/40'
+            }`}
+          >
+            <Activity size={15} className={inputMode === 'triage' ? 'text-primary' : 'text-muted-foreground'} />
+            <span className="text-sm font-medium">Symptom Triage</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setInputMode('speech-to-text')}
+            className={`mt-2 w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border-l-2 transition-colors ${
+              inputMode === 'speech-to-text'
+                ? 'bg-primary/10 border-primary text-sidebar-foreground'
+                : 'border-transparent text-muted-foreground hover:bg-accent/40'
+            }`}
+          >
+            <Mic size={15} className={inputMode === 'speech-to-text' ? 'text-primary' : 'text-muted-foreground'} />
+            <span className="text-sm font-medium">Speech to Text Engine</span>
+          </button>
         </div>
 
         <div className="sidebar-glow-separator" />
@@ -919,21 +956,18 @@ export function ChatInterface() {
               <Menu size={16} className="text-foreground" />
             </button>
             
-            {/* Mobile logo - icon only */}
-            <button
-              type="button"
-              onClick={startNewChat}
-              className="flex lg:hidden items-center gap-1.5 rounded-lg px-1.5 py-1 hover:bg-accent transition-colors"
-              title="New chat"
-            >
+            {/* Mobile logo */}
+            <div className="flex lg:hidden items-center gap-1.5 rounded-lg px-1.5 py-1">
               <div className="w-7 h-7 rounded-lg icon-bg-purple flex items-center justify-center">
                 <Home size={14} className="text-purple-400" />
               </div>
               <span className="text-sm font-semibold text-foreground hidden sm:inline">InsightMD</span>
-            </button>
+            </div>
 
             <div className="hidden lg:flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="text-foreground font-medium">Symptom Triage</span>
+              <span className="text-foreground font-medium">
+                {inputMode === 'triage' ? 'Symptom Triage' : 'Speech to Text Engine'}
+              </span>
               <ChevronRight size={14} className="text-muted-foreground" />
               <span>New Consultation</span>
             </div>
@@ -1052,65 +1086,88 @@ export function ChatInterface() {
               <div className="text-center space-y-3">
                 <div className="flex items-center justify-center gap-2.5">
                   <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl icon-bg-purple flex items-center justify-center">
-                    <Stethoscope size={18} className="text-purple-400" />
+                    {inputMode === 'triage' ? (
+                      <Stethoscope size={18} className="text-purple-400" />
+                    ) : (
+                      <Mic size={18} className="text-purple-400" />
+                    )}
                   </div>
-                  <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-foreground">Clinical Triage</h1>
+                  <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-foreground">
+                    {inputMode === 'triage' ? 'Clinical Triage' : 'Speech to Text Engine'}
+                  </h1>
                 </div>
                 <p className="hidden sm:block text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
-                  Describe symptoms, attach images, or ask about medications for differential diagnoses and triage guidance.
+                  {inputMode === 'triage'
+                    ? 'Describe symptoms, attach images, or ask about medications for differential diagnoses and triage guidance.'
+                    : 'Voice-only mode for clinician dictation or patient interviews. Dictation is converted into structured EMR entries and mapped to export-ready records.'}
                 </p>
               </div>
 
-              {/* Sample cases divider */}
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-border" />
-                </div>
-                <div className="relative flex justify-center">
-                  <span className="caps-label bg-background px-3 rounded text-[10px]">
-                    Try an example
-                  </span>
-                </div>
-              </div>
-
-              {/* Sample cases - 2 on mobile, 4 on larger screens */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {suggestions.map(({ icon: Icon, label, text }: Suggestion, index: number) => (
-                  <button
-                    key={label}
-                    onClick={() => handleSend(text)}
-                    className={`flex items-center gap-3 p-3 rounded-xl bg-card border border-border hover:border-primary/40 hover:bg-accent/50 text-left transition-all group active:scale-[0.98] ${index >= 2 ? 'hidden sm:flex' : ''}`}
-                  >
-                    <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors">
-                      <Icon size={15} className="text-primary" />
+              {inputMode === 'triage' ? (
+                <>
+                  <div className="relative">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-border" />
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-primary uppercase tracking-wide">
-                        {label}
-                      </p>
-                      <p className="text-xs text-foreground/70 leading-snug line-clamp-1 mt-0.5">{text}</p>
+                    <div className="relative flex justify-center">
+                      <span className="caps-label bg-background px-3 rounded text-[10px]">
+                        Try an example
+                      </span>
                     </div>
-                  </button>
-                ))}
-              </div>
+                  </div>
 
-              {/* Show all on mobile link */}
-              <div className="sm:hidden text-center">
-                <button
-                  type="button"
-                  onClick={() => setSuggestions(pickRandom(SUGGESTION_POOL, 4))}
-                  className="text-xs text-primary hover:underline"
-                >
-                  Show more examples
-                </button>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {suggestions.map(({ icon: Icon, label, text }: Suggestion, index: number) => (
+                      <button
+                        key={label}
+                        onClick={() => handleSend(text)}
+                        className={`flex items-center gap-3 p-3 rounded-xl bg-card border border-border hover:border-primary/40 hover:bg-accent/50 text-left transition-all group active:scale-[0.98] ${index >= 2 ? 'hidden sm:flex' : ''}`}
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors">
+                          <Icon size={15} className="text-primary" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-primary uppercase tracking-wide">
+                            {label}
+                          </p>
+                          <p className="text-xs text-foreground/70 leading-snug line-clamp-1 mt-0.5">{text}</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="sm:hidden text-center">
+                    <button
+                      type="button"
+                      onClick={() => setSuggestions(pickRandom(SUGGESTION_POOL, 4))}
+                      className="text-xs text-primary hover:underline"
+                    >
+                      Show more examples
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-xl border border-border bg-card/50 px-4 py-5 text-sm text-muted-foreground leading-relaxed text-center space-y-1.5">
+                  <p className="font-medium text-foreground/90">Speech-to-Text capacities</p>
+                  <p className="sm:hidden">• Dictation/interviews → structured EMR entries.</p>
+                  <p className="hidden sm:block">• Convert clinician dictation or patient interviews into structured EMR entries.</p>
+                  <p className="sm:hidden">• Summarize key vitals, symptoms, diagnoses.</p>
+                  <p className="hidden sm:block">• AI-powered summarization of key vitals, symptoms, and diagnoses.</p>
+                  <p className="sm:hidden">• ICD mapping + treatment suggestions.</p>
+                  <p className="hidden sm:block">• ICD code mapping with suggested treatment planning.</p>
+                  <p className="sm:hidden">• Patient-friendly recovery instructions.</p>
+                  <p className="hidden sm:block">• Patient-friendly summary generation for clear instructions.</p>
+                  <p className="sm:hidden">• Export-ready integration for existing EMRs.</p>
+                  <p className="hidden sm:block">• Integration with existing EMRs through export-ready payloads.</p>
+                </div>
+              )}
             </div>
           </div>
         ) : (
           <MessageList messages={messages} isLoading={isLoading} />
         )}
 
-        <ChatInput onSend={handleSend} onStop={stop} isLoading={isLoading} />
+        <ChatInput onSend={handleSend} onStop={stop} isLoading={isLoading} mode={inputMode} />
       </div>
     </div>
   );
