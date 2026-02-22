@@ -60,11 +60,6 @@ Create a `.env.local` file in the root directory with the following keys:
 # Get your key: https://featherless.ai/dashboard
 FEATHERLESS_API_KEY=your_featherless_api_key
 
-# Vapi Voice Transcription
-# Get your key: https://dashboard.vapi.ai -> Account -> API Keys
-NEXT_PUBLIC_VAPI_PUBLIC_KEY=your_vapi_public_key
-```
-
 ### Authentication (Clerk)
 
 ```

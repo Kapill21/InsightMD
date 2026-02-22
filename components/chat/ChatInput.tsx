@@ -16,7 +16,6 @@ interface ChatInputProps {
 
 export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
   const [input, setInput] = useState('');
-  const [interimText, setInterimText] = useState('');
   const [files, setFiles] = useState<FileList | undefined>();
   const [error, setError] = useState<string>('');
   const [isMobile, setIsMobile] = useState(false);
@@ -27,7 +26,6 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
   const allowTextTyping = !isSpeechMode;
   const allowFileUpload = !isSpeechMode;
 
-  // Auto-resize textarea based on content
   const adjustTextareaHeight = () => {
     const textarea = textareaRef.current;
     if (textarea) {
@@ -40,7 +38,6 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
     adjustTextareaHeight();
   }, [input]);
 
-  // Detect mobile screen size
   useEffect(() => {
     const checkMobile = () => setIsMobile(window.innerWidth < 640);
     checkMobile();
@@ -48,20 +45,18 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
     return () => window.removeEventListener('resize', checkMobile);
   }, []);
 
-  const { isListening, startListening, stopListening } = useVoiceInput({
+  const { isListening, isSupported, isTranscribing, startListening, stopListening } = useVoiceInput({
     onResult: (transcript) => {
       setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      setInterimText(''); // Clear interim when we get final result
       setError('');
-    },
-    onInterim: (transcript) => {
-      setInterimText(transcript);
     },
     onError: (err) => setError(err),
   });
 
   const canSend =
-    (input.trim().length > 0 || (allowFileUpload && files && files.length > 0)) && !isLoading;
+    (input.trim().length > 0 || (allowFileUpload && files && files.length > 0)) &&
+    !isLoading &&
+    !isTranscribing;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +66,6 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
     setFiles(undefined);
     setError('');
     if (fileRef.current) fileRef.current.value = '';
-    // Reset textarea height
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
   };
 
@@ -97,7 +91,6 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
 
   return (
     <div className="premium-input-container">
-      {/* File previews */}
       {files && files.length > 0 && (
         <div className="flex gap-2 mb-2.5">
           {Array.from(files).map((file, i) => (
@@ -113,7 +106,6 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
         </div>
       )}
 
-      {/* Error */}
       {error && (
         <div className="flex items-center gap-1.5 text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-3 py-1.5 mb-2">
           <ShieldAlert size={12} className="shrink-0" />
@@ -121,23 +113,21 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
         </div>
       )}
 
-      {/* Listening indicator */}
-      {isListening && (
+      {(isListening || (isSpeechMode && isTranscribing)) && (
         <div className="flex items-center gap-2 text-xs text-red-600 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg px-3 py-1.5 mb-2 font-medium">
           <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse inline-block shrink-0" />
-          {interimText ? (
-            <span className="italic text-red-500/80 truncate">{interimText}</span>
+          {isTranscribing ? (
+            <span className="truncate">Transcribing audio with Hugging Face...</span>
           ) : (
             <>
-              <span className="hidden sm:inline">Listening — speak clearly…</span>
-              <span className="sm:hidden">Listening…</span>
+              <span className="hidden sm:inline">Listening - speak clearly...</span>
+              <span className="sm:hidden">Listening...</span>
             </>
           )}
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="flex items-center gap-2">
-        {/* Main textarea */}
         <div className="flex-1 relative">
           <textarea
             ref={textareaRef}
@@ -157,7 +147,7 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
                   : 'Describe symptoms, conditions, or ask about medications...'
             }
             rows={1}
-            disabled={isLoading}
+            disabled={isLoading || isTranscribing}
             readOnly={!allowTextTyping}
             className={cn(
               'premium-input',
@@ -167,7 +157,6 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
           />
         </div>
 
-        {/* Hidden file input */}
         {allowFileUpload && (
           <>
             <input
@@ -182,7 +171,7 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              disabled={isLoading}
+              disabled={isLoading || isTranscribing}
               title="Attach"
               className="input-icon"
             >
@@ -194,16 +183,21 @@ export function ChatInput({ onSend, onStop, isLoading, mode }: ChatInputProps) {
         {allowVoiceInput && (
           <VoiceButton
             isListening={isListening}
-            onStart={startListening}
+            onStart={() => {
+              if (!isSupported) {
+                setError('Voice input is not supported in this browser.');
+                return;
+              }
+              setError('');
+              void startListening();
+            }}
             onStop={() => {
               stopListening();
-              setInterimText('');
             }}
-            disabled={isLoading}
+            disabled={isLoading || isTranscribing}
           />
         )}
 
-        {/* Stop / Send button */}
         {isLoading ? (
           <button
             type="button"
